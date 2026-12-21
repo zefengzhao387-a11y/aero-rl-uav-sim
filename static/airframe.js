@@ -442,8 +442,10 @@ function createQuadrotor(friendly) {
   return {
     root,
     rotors,
-    update(t) {
-      for (const r of rotors) r.mesh.rotation.y = t * 41 * r.dir;
+    update(t, spin = 1) {
+      if (spin > 0.01) {
+        for (const r of rotors) r.mesh.rotation.y = t * 41 * spin * r.dir;
+      }
       const flicker = Math.pow(Math.max(0, Math.cos(t * 4.65)), 18);
       for (const s of nav) s.material.opacity = 0.42 + 0.47 * flicker;
     },

@@ -274,8 +274,9 @@ function createSimRig(scene) {
     target.root.quaternion.setFromRotationMatrix(
       physBasisMatrix(Math.atan2(-v.z, v.x), Math.min(0.32, Math.hypot(v.x, v.z) * 0.025), 0)
     );
-    own.update(t);
-    target.update(t * 0.94);
+    const parked = st.phase === 'SENTRY' || st.phase === 'ASSESSING';
+    own.update(t, parked ? 0 : 1);
+    target.update(t * 0.94, 1);
     guides.root.visible = flags.guides;
     if (flags.guides) guides.apply(episode, st, t);
     trails.visible = flags.trails;

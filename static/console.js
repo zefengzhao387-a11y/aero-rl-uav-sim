@@ -25,7 +25,7 @@ const control = {
   previous: 'action',
   theme: 'sunset',
   quality: 'high',
-  guides: false,
+  guides: true,
   trails: true,
   fpv: true,
   live3dDet: false,

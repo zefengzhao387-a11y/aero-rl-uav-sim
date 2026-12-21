@@ -1,0 +1,183 @@
+{
+  "deployment_footprint": {
+    "actor_parameters": 11811,
+    "torchscript_file_kb": 56.2,
+    "cpu_1thread_p50_ms": 0.0151,
+    "cpu_1thread_p95_ms": 0.0321
+  },
+  "four_regime_results": {
+    "low_to_high": {
+      "APN": {
+        "regime": "low_to_high",
+        "method": "APN",
+        "episodes": 300,
+        "capture_rate_pct": 42.67,
+        "goal_breach_pct": 57.33,
+        "fov_keep_pct": 22.33,
+        "mean_min_dist_m": 2.923,
+        "mean_goal_margin_m": 6.363
+      },
+      "PIP": {
+        "regime": "low_to_high",
+        "method": "PIP",
+        "episodes": 300,
+        "capture_rate_pct": 50.67,
+        "goal_breach_pct": 49.33,
+        "fov_keep_pct": 19.73,
+        "mean_min_dist_m": 2.034,
+        "mean_goal_margin_m": 6.574
+      },
+      "PureRL": {
+        "regime": "low_to_high",
+        "method": "PureRL",
+        "episodes": 300,
+        "capture_rate_pct": 96.67,
+        "goal_breach_pct": 3.33,
+        "fov_keep_pct": 71.28,
+        "mean_min_dist_m": 0.846,
+        "mean_goal_margin_m": 4.341
+      },
+      "ResidualRL": {
+        "regime": "low_to_high",
+        "method": "ResidualRL",
+        "episodes": 300,
+        "capture_rate_pct": 97.33,
+        "goal_breach_pct": 2.67,
+        "fov_keep_pct": 88.95,
+        "mean_min_dist_m": 0.833,
+        "mean_goal_margin_m": 4.456
+      }
+    },
+    "high_to_low": {
+      "APN": {
+        "regime": "high_to_low",
+        "method": "APN",
+        "episodes": 300,
+        "capture_rate_pct": 73.67,
+        "goal_breach_pct": 26.33,
+        "fov_keep_pct": 43.7,
+        "mean_min_dist_m": 1.911,
+        "mean_goal_margin_m": 5.927
+      },
+      "PIP": {
+        "regime": "high_to_low",
+        "method": "PIP",
+        "episodes": 300,
+        "capture_rate_pct": 99.33,
+        "goal_breach_pct": 0.67,
+        "fov_keep_pct": 57.16,
+        "mean_min_dist_m": 0.758,
+        "mean_goal_margin_m": 6.482
+      },
+      "PureRL": {
+        "regime": "high_to_low",
+        "method": "PureRL",
+        "episodes": 300,
+        "capture_rate_pct": 99.0,
+        "goal_breach_pct": 1.0,
+        "fov_keep_pct": 84.14,
+        "mean_min_dist_m": 0.764,
+        "mean_goal_margin_m": 4.992
+      },
+      "ResidualRL": {
+        "regime": "high_to_low",
+        "method": "ResidualRL",
+        "episodes": 300,
+        "capture_rate_pct": 100.0,
+        "goal_breach_pct": 0.0,
+        "fov_keep_pct": 91.06,
+        "mean_min_dist_m": 0.757,
+        "mean_goal_margin_m": 5.142
+      }
+    },
+    "strong_wind": {
+      "APN": {
+        "regime": "strong_wind",
+        "method": "APN",
+        "episodes": 300,
+        "capture_rate_pct": 69.67,
+        "goal_breach_pct": 30.33,
+        "fov_keep_pct": 35.8,
+        "mean_min_dist_m": 2.024,
+        "mean_goal_margin_m": 5.944
+      },
+      "PIP": {
+        "regime": "strong_wind",
+        "method": "PIP",
+        "episodes": 300,
+        "capture_rate_pct": 85.33,
+        "goal_breach_pct": 14.67,
+        "fov_keep_pct": 42.79,
+        "mean_min_dist_m": 1.161,
+        "mean_goal_margin_m": 6.562
+      },
+      "PureRL": {
+        "regime": "strong_wind",
+        "method": "PureRL",
+        "episodes": 300,
+        "capture_rate_pct": 99.33,
+        "goal_breach_pct": 0.67,
+        "fov_keep_pct": 83.19,
+        "mean_min_dist_m": 0.786,
+        "mean_goal_margin_m": 4.527
+      },
+      "ResidualRL": {
+        "regime": "strong_wind",
+        "method": "ResidualRL",
+        "episodes": 300,
+        "capture_rate_pct": 99.67,
+        "goal_breach_pct": 0.33,
+        "fov_keep_pct": 92.62,
+        "mean_min_dist_m": 0.795,
+        "mean_goal_margin_m": 4.753
+      }
+    },
+    "heavy_noise": {
+      "APN": {
+        "regime": "heavy_noise",
+        "method": "APN",
+        "episodes": 300,
+        "capture_rate_pct": 61.33,
+        "goal_breach_pct": 38.67,
+        "fov_keep_pct": 35.33,
+        "mean_min_dist_m": 2.13,
+        "mean_goal_margin_m": 6.194
+      },
+      "PIP": {
+        "regime": "heavy_noise",
+        "method": "PIP",
+        "episodes": 300,
+        "capture_rate_pct": 85.67,
+        "goal_breach_pct": 14.33,
+        "fov_keep_pct": 43.97,
+        "mean_min_dist_m": 1.163,
+        "mean_goal_margin_m": 6.784
+      },
+      "PureRL": {
+        "regime": "heavy_noise",
+        "method": "PureRL",
+        "episodes": 300,
+        "capture_rate_pct": 98.67,
+        "goal_breach_pct": 1.33,
+        "fov_keep_pct": 90.39,
+        "mean_min_dist_m": 0.816,
+        "mean_goal_margin_m": 4.47
+      },
+      "ResidualRL": {
+        "regime": "heavy_noise",
+        "method": "ResidualRL",
+        "episodes": 300,
+        "capture_rate_pct": 99.33,
+        "goal_breach_pct": 0.67,
+        "fov_keep_pct": 96.14,
+        "mean_min_dist_m": 0.766,
+        "mean_goal_margin_m": 5.013
+      }
+    }
+  },
+  "outputs": {
+    "demo_3d_video": "E:\\CodexData\\projects\\杂七杂八的\\uav-3d-interception-sim\\results\\3d_sim_comparison_demo.mp4",
+    "benchmark_figure": "E:\\CodexData\\projects\\杂七杂八的\\uav-3d-interception-sim\\results\\domain_rand_benchmark.png",
+    "cpu_model": "E:\\CodexData\\projects\\杂七杂八的\\uav-3d-interception-sim\\results\\generalized_residual_actor_cpu.pt"
+  }
+}

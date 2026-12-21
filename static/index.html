@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN" data-source="live">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10161b">
+  <meta name="description" content="在海湾试验场回放三维无人机拦截过程，切换镜头、比较策略或查看机载画面和目标意图。">
+  <title>AERO-RL · 无人机拦截仿真</title>
+  <!-- Local entry -->
+  <base href="../">
+  <script>
+    // The Python server accepts /, /index.html and /static/index.html.
+    if (location.protocol === 'file:') {
+      location.replace(new URL('../public_static_site/index.html', location.href));
+    }
+  </script>
+  <!-- End local entry -->
+  <link rel="icon" type="image/svg+xml" href="./static/emblem.svg">
+  <link rel="stylesheet" href="./static/flight.css?v=bay3">
+  <script defer src="./static/three.min.js?v=bay3"></script>
+  <script defer src="./static/core.js?v=bay3"></script>
+  <script defer src="./static/environment.js?v=bay3"></script>
+  <script defer src="./static/station.js?v=bay3"></script>
+  <script defer src="./static/airframe.js?v=bay3"></script>
+  <script defer src="./static/optics.js?v=bay3"></script>
+  <script defer src="./static/flight.js?v=bay3"></script>
+  <script defer src="./static/instruments.js?v=bay3"></script>
+  <script defer src="./static/console.js?v=bay3"></script>
+</head>
+<body>
+  <main id="simulator" aria-label="无人机三维拦截">
+    <canvas id="glMain" aria-label="三维仿真画面，拖动环绕，滚轮缩放，右键拖动平移"></canvas>
+    <div class="shade"></div>
+    <canvas id="markers" aria-hidden="true"></canvas>
+    <div id="splitLine"></div>
+    <div class="hud-layer" id="flightHUD">
+      <header class="mast">
+        <div class="brand">
+          <img src="./static/emblem.svg" width="42" height="36" alt="">
+          <h1>AERO<span>-RL</span></h1><span class="brand-name">无人机拦截仿真</span>
+        </div>
+        <div class="heading" aria-label="镜头朝向">
+          <canvas id="compass" aria-hidden="true"></canvas>
+          <div id="headingValue">000°</div>
+        </div>
+        <nav class="tools" aria-label="查看和导出">
+          <button id="btnPK" title="同场分屏对比 (P)" aria-label="分屏对比" aria-pressed="false"><i data-icon="split"></i><span>分屏对比</span></button>
+          <button id="btnRob" title="查看风速与噪声压测" aria-label="压测数据"><i data-icon="graph"></i><span>压测数据</span></button>
+          <b class="divider"></b>
+          <button id="btnRec" title="录制主画面 (V)" aria-label="录制主画面" aria-pressed="false"><i data-icon="record"></i><span id="recordTime"></span></button>
+          <button id="btnAudio" title="音效 (M)" aria-label="音效" aria-pressed="false"><i data-icon="muted"></i></button>
+          <button id="btnCinema" title="纯净画面 (H)" aria-label="纯净画面"><i data-icon="cinema"></i></button>
+          <button id="btnFull" title="全屏 (F)" aria-label="全屏" aria-pressed="false"><i data-icon="expand"></i></button>
+          <button id="btnDrawer" class="tune" aria-label="参数设置" aria-expanded="false" aria-controls="drawer" title="参数设置 (O)"><i data-icon="tune"></i><span>参数设置</span></button>
+        </nav>
+      </header>
+
+      <section class="brief" aria-label="当前任务">
+        <div class="brief-line"><span class="mission-no" id="missionNo">MISSION 03</span><span id="m_outcome" class="status">准备中</span></div>
+        <h2 id="missionName">多目标佯攻</h2>
+        <div id="subLine"><i data-icon="pin"></i><span>海湾试验场</span><b>/</b><span id="missionDesc">三塔防御 · 绕障拦截</span></div>
+        <div class="stats">
+          <div><span>目标间距</span><strong id="m_sep">--</strong><small>m</small></div>
+          <div><span>视场保持</span><strong id="m_fov">--</strong><small>%</small></div>
+        </div>
+      </section>
+      <section id="match" aria-label="策略对比">
+        <div id="pkLeft"><span class="side-tag">A</span><div><strong>残差 RL</strong><div id="pkLeftStat"></div></div></div>
+        <button id="pkRight" title="切换右侧策略"><span class="side-tag">B</span><span><strong id="pkRightTitle">几何 PIP</strong><span id="pkRightStat"></span></span><i data-icon="swap"></i></button>
+      </section>
+      <div id="hudBanner" role="status" aria-live="polite" hidden>
+        <i data-icon="success"></i><span><b id="resultTitle"></b><small id="resultDetail"></small></span>
+      </div>
+
+      <section class="nav-inset" aria-label="平面位置和飞行数据">
+        <button class="scope" id="scope" title="切换俯视和上一镜头 (4)" aria-label="放大至俯视"><canvas id="radar"></canvas></button>
+        <div class="readings">
+          <div><i data-icon="speed"></i><span>速度</span><strong id="airspeed">--</strong><small>m/s</small></div>
+          <div><i data-icon="alt"></i><span>高度</span><strong id="altitude">--</strong><small>m</small></div>
+          <div><i data-icon="wind"></i><span>风速</span><strong id="airspeedWind">--</strong><small>m/s</small></div>
+        </div>
+      </section>
+      <aside id="pipDock" class="pip-dock" aria-label="机载画面与目标意图">
+        <button id="fpvCard" title="放大或缩小机载视角 (C)" aria-label="放大机载视角" aria-expanded="false">
+          <span class="fpv-head"><i data-icon="sensor"></i><b>机载视角</b><small>FPV</small><span id="fpvStatus">--</span><i id="fpvExpand" data-icon="expand"></i></span>
+          <span class="fpv-view">
+            <canvas id="glFpv"></canvas><canvas id="hudFpv"></canvas>
+            <span class="sensor-info"><span id="m_att"></span><span id="uncertainty"></span></span>
+          </span>
+        </button>
+        <div class="intent">
+          <div class="intent-title"><i data-icon="intent"></i>目标意图<span id="teqBadge"></span></div>
+          <div id="beliefBars"></div>
+        </div>
+      </aside>
+
+      <footer class="deck" aria-label="回放和镜头控制">
+        <div class="timeline">
+          <output id="timeText" for="scrubber">00:00.00</output>
+          <div class="seek"><div class="ruler"></div><input id="scrubber" type="range" min="0" max="1" step="any" value="0" aria-label="回放进度"><span id="timeHint" hidden></span></div>
+          <span id="totalTime">00:00.00</span>
+          <button id="spdBtn" title="切换倍率 (S)" aria-label="播放倍率">0.5×</button>
+          <button id="loopBtn" title="循环播放 (L)" aria-label="循环播放" aria-pressed="true"><i data-icon="loop"></i></button>
+        </div>
+        <div class="transport">
+          <div class="play-group">
+            <button id="playBtn" class="cta" title="播放 / 暂停 (空格)" disabled><i data-icon="play"></i><span id="playLabel">开始仿真</span><kbd>SPACE</kbd></button>
+            <button id="replayBtn" class="utility" title="从头重播 (R)" aria-label="从头重播"><i data-icon="replay"></i></button>
+            <button id="seedQuickBtn" class="utility" title="下一组随机种子 (N)" aria-label="下一组随机种子"><i data-icon="dice"></i><span id="seedText">#07</span></button>
+          </div>
+          <div class="selector strategies" role="group" aria-label="拦截策略">
+            <span class="section-label">策略</span>
+            <div class="segmented">
+              <button id="alg_ResidualRL" data-algo="ResidualRL" aria-pressed="true" title="轻量残差强化学习"><span>残差 </span>RL</button>
+              <button id="alg_PIP" data-algo="PIP" aria-pressed="false" title="几何预测拦截点"><span>几何 </span>PIP</button>
+              <button id="alg_APN" data-algo="APN" aria-pressed="false" title="传统比例导引"><span>比例 </span>APN</button>
+            </div>
+          </div>
+          <div class="selector cameras" role="group" aria-label="镜头模式">
+            <span class="section-label">镜头</span>
+            <div class="segmented">
+              <button id="cam_chase" data-cam="chase" aria-pressed="false" title="追焦跟随 (1)"><i data-icon="chase"></i>追焦</button>
+              <button id="cam_action" data-cam="action" aria-pressed="true" title="电影运镜 (2)"><i data-icon="movie"></i>电影</button>
+              <button id="cam_orbit" data-cam="orbit" aria-pressed="false" title="自由环绕 (3)"><i data-icon="orbit"></i>环绕</button>
+              <button id="cam_top" data-cam="top" aria-pressed="false" title="垂直俯视 (4)"><i data-icon="top"></i>俯视</button>
+            </div>
+          </div>
+          <button class="utility" id="btnHelp" title="操作说明 (?)" aria-label="操作说明"><i data-icon="keyboard"></i></button>
+        </div>
+      </footer>
+    </div>
+    <button id="exitCinema" hidden title="返回仿真 (H / Esc)"><i data-icon="back"></i>返回界面 <kbd>H</kbd></button>
+  </main>
+
+  <dialog id="drawer" aria-labelledby="settingsTitle">
+    <div class="window-head">
+      <div><span>SIMULATION</span><h2 id="settingsTitle">参数设置</h2></div>
+      <button class="close" title="关闭 (Esc)" aria-label="关闭参数设置"><i data-icon="close"></i></button>
+    </div>
+    <div class="settings-body">
+      <fieldset id="scenario">
+        <legend>仿真工况</legend>
+        <div class="missions">
+          <label title="单塔防御，窄视场追踪">
+            <input type="radio" name="scenario" value="low_to_high">
+            <span>
+              <svg viewBox="0 0 94 32" aria-hidden="true">
+                <path class="horizon" d="M6 29h83M25 29V17h7v12M71 29V16h8v13"/>
+                <path d="M9 24q31 0 44-11T82 5M77 2l6 3-5 5"/>
+                <circle cx="9" cy="24" r="2.5"/>
+              </svg>
+              <span><b>01</b>低空爬升</span>
+            </span>
+          </label>
+          <label title="单塔防御，低位拦截">
+            <input type="radio" name="scenario" value="high_to_low">
+            <span>
+              <svg viewBox="0 0 94 32" aria-hidden="true">
+                <path class="horizon" d="M6 29h83M25 29V17h7v12M71 29v-8h8v8"/>
+                <path d="M9 5q22 0 35 9t38 6M78 15l5 5-6 3"/>
+                <circle cx="9" cy="5" r="2.5"/>
+              </svg>
+              <span><b>02</b>高空俯冲</span>
+            </span>
+          </label>
+          <label title="三塔防御，绕障拦截">
+            <input type="radio" name="scenario" value="multi_goal_obs" checked>
+            <span>
+              <svg viewBox="0 0 94 32" aria-hidden="true">
+                <path class="horizon" d="M6 29h83M24 29V16h8v13M44 29V11h8v18M64 29V17h8v12"/>
+                <path d="M9 21Q13 5 29 10t20-3q6-5 16 1l16 7M78 9l4 6-7 2"/>
+                <circle cx="9" cy="21" r="2.5"/>
+              </svg>
+              <span><b>03</b>多目标佯攻</span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+      <div class="control">
+        <span class="field-title">环境光照</span>
+        <div class="themes" role="group" aria-label="环境光照">
+          <button id="thm_sunset" data-theme="sunset" aria-pressed="true"><i data-icon="sunset"></i>日落</button>
+          <button id="thm_day" data-theme="day" aria-pressed="false"><i data-icon="sun"></i>晴空</button>
+          <button id="thm_night" data-theme="night" aria-pressed="false"><i data-icon="moon"></i>夜航</button>
+        </div>
+      </div>
+      <fieldset>
+        <legend>物理参数</legend>
+        <div class="parameter">
+          <label for="wind"><i data-icon="wind"></i>风速扰动<output id="wind_v" for="wind">2.0 m/s</output></label>
+          <input id="wind" type="range" min="0" max="6" step="0.5" value="2">
+        </div>
+        <div class="parameter">
+          <label for="noise"><i data-icon="noise"></i>双目测距噪声<output id="noise_v" for="noise">1.0×</output></label>
+          <input id="noise" type="range" min="0.5" max="2.5" step=".25" value="1">
+        </div>
+        <div class="parameter">
+          <label for="seed"><i data-icon="dice"></i>场景随机种子<output id="seed_v" for="seed">#07</output></label>
+          <input id="seed" type="range" min="1" max="60" step="1" value="7">
+        </div>
+        <p id="parameterHint"></p>
+      </fieldset>
+      <fieldset class="display">
+        <legend>显示选项</legend>
+        <div id="quality" role="radiogroup" aria-label="画面质量">
+          <span>画面质量</span>
+          <label><input type="radio" name="quality" value="low"><span>流畅</span></label>
+          <label><input type="radio" name="quality" value="medium"><span>均衡</span></label>
+          <label><input type="radio" name="quality" value="high" checked><span>精细</span></label>
+        </div>
+        <label>飞行轨迹<input type="checkbox" id="showTrails" role="switch" checked></label>
+        <label>视场、预测点和误差球<input type="checkbox" id="showGuides" role="switch"></label>
+        <label>机载画面与目标意图<input type="checkbox" id="showFpv" role="switch" checked></label>
+      </fieldset>
+    </div>
+    <div class="window-foot">
+      <button id="resetParams" title="恢复初始参数"><i data-icon="replay"></i>恢复默认</button>
+      <button class="cta" id="applyParams"><i data-icon="play"></i>应用并推演</button>
+    </div>
+  </dialog>
+  <dialog id="robModal" aria-labelledby="chartTitle">
+    <div class="window-head">
+      <div><span>BENCHMARK</span><h2 id="chartTitle">鲁棒性压测</h2></div>
+      <button class="close" aria-label="关闭压测数据" title="关闭 (Esc)"><i data-icon="close"></i></button>
+    </div>
+    <div class="chart-body">
+      <p id="chartNote"></p>
+      <div class="legend"><span>残差 RL</span><span>几何 PIP</span><span>比例 APN</span></div>
+      <div class="charts">
+        <figure><figcaption>拦截成功率 <small>风速 / m/s</small></figcaption><canvas id="chartWind"></canvas><div class="chart-tip"></div></figure>
+        <figure><figcaption>视场保持率 <small>测距噪声 / 倍率</small></figcaption><canvas id="chartNoise"></canvas><div class="chart-tip"></div></figure>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="help" aria-labelledby="helpTitle">
+    <div class="window-head">
+      <div><span>CONTROLS</span><h2 id="helpTitle">操作说明</h2></div>
+      <button class="close" aria-label="关闭操作说明" title="关闭 (Esc)"><i data-icon="close"></i></button>
+    </div>
+    <div class="manual">
+      <p>选择拦截策略，开始仿真。拖动时间轴查看任意时刻，点击雷达切换俯视，点击机载画面放大。</p>
+      <div class="legend"><span>防御塔</span><span>拦截机</span><span>目标机</span></div>
+      <div id="shortcuts"></div>
+      <p>拖动画面环绕，滚轮或双指缩放。按住右键或 Shift 拖动平移，双击场景复位。分屏时点击 B 侧策略即可更换对照组。</p>
+      <p>在参数设置中可显示视场、预测拦截点与测距误差球。机载画面的 σ 为估计误差，目标意图条显示各塔的概率。</p>
+      <p id="dataSource"></p>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <div id="loader" role="status">
+    <img src="./static/emblem.svg" alt="" width="58" height="48">
+    <strong>AERO<span>-RL</span></strong>
+    <div class="loading-track"></div>
+    <p id="loadMessage">正在载入海湾试验场</p>
+    <button id="retry" hidden>重新加载</button>
+  </div>
+  <noscript>需要启用 JavaScript 和 WebGL 才能运行三维仿真。</noscript>
+</body>
+</html>

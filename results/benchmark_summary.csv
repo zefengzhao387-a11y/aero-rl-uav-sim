@@ -1,0 +1,17 @@
+regime,method,episodes,capture_rate_pct,goal_breach_pct,fov_keep_pct,mean_min_dist_m,mean_goal_margin_m
+low_to_high,APN,300,42.67,57.33,22.33,2.923,6.363
+low_to_high,PIP,300,50.67,49.33,19.73,2.034,6.574
+low_to_high,PureRL,300,96.67,3.33,71.28,0.846,4.341
+low_to_high,ResidualRL,300,97.33,2.67,88.95,0.833,4.456
+high_to_low,APN,300,73.67,26.33,43.7,1.911,5.927
+high_to_low,PIP,300,99.33,0.67,57.16,0.758,6.482
+high_to_low,PureRL,300,99.0,1.0,84.14,0.764,4.992
+high_to_low,ResidualRL,300,100.0,0.0,91.06,0.757,5.142
+strong_wind,APN,300,69.67,30.33,35.8,2.024,5.944
+strong_wind,PIP,300,85.33,14.67,42.79,1.161,6.562
+strong_wind,PureRL,300,99.33,0.67,83.19,0.786,4.527
+strong_wind,ResidualRL,300,99.67,0.33,92.62,0.795,4.753
+heavy_noise,APN,300,61.33,38.67,35.33,2.13,6.194
+heavy_noise,PIP,300,85.67,14.33,43.97,1.163,6.784
+heavy_noise,PureRL,300,98.67,1.33,90.39,0.816,4.47
+heavy_noise,ResidualRL,300,99.33,0.67,96.14,0.766,5.013

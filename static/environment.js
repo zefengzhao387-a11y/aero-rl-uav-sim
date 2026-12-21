@@ -480,7 +480,7 @@ function buildWeather(renderer, scene, quality) {
   sun.target.position.set(0, 4, 0);
   const size = quality === 'low' ? 1024 : 2048;
   sun.shadow.mapSize.set(size, size);
-  Object.assign(sun.shadow.camera, { near: 12, far: 215, left: -46, right: 46, top: 42, bottom: -42 });
+  Object.assign(sun.shadow.camera, { near: 12, far: 460, left: -145, right: 145, top: 135, bottom: -135 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00014;
   sun.shadow.normalBias = 0.022;
@@ -508,13 +508,13 @@ function buildWeather(renderer, scene, quality) {
     u.uOffset.value = t.el - t.sourceEl;
     for (const k of ['Fog', 'Sea', 'Rock', 'Ridge', 'Rim']) u['u' + k].value.setHex(t[k.toLowerCase()]);
     scene.fog.color.setHex(t.fog);
-    scene.fog.density = t.density;
+    scene.fog.density = t.density * 0.35;
     hemi.color.copy(linear(t.sky));
     hemi.groundColor.copy(linear(t.floor));
     hemi.intensity = t.hemi;
     sun.color.copy(linear(t.sun));
     sun.intensity = t.intensity;
-    sun.position.copy(u.uSun.value).multiplyScalar(110);
+    sun.position.copy(u.uSun.value).multiplyScalar(220);
     sun.position.y += 4;
     fill.color.copy(linear(t.fill));
     fill.intensity = t.fillPower;

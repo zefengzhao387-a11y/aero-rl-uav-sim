@@ -43,6 +43,8 @@ function sampleFlight(ep, time) {
     sigma: num('sigma'),
     tEq: num('t_eq'),
     belief,
+    det: f0.det || null,
+    immMode: f0.imm_mode || '',
     idx,
     frame,
     progress: frame / Math.max(1, frames.length - 1),
@@ -327,7 +329,7 @@ function orbitController(canvas, onActivate) {
     manualFov = cam.fov;
   }
   const zoom = (scale) => {
-    targetRadius = clamp(targetRadius * scale, 2, 163);
+    targetRadius = clamp(targetRadius * scale, 4, 380);
   };
   function reset() {
     manualFov = null;
@@ -343,7 +345,7 @@ function orbitController(canvas, onActivate) {
       V3(-Math.sin(theta) * Math.cos(phi), Math.sin(phi), -Math.cos(theta) * Math.cos(phi)),
       sp * dy
     );
-    center.clamp(V3(-50, 0, -50), V3(50, 36, 50));
+    center.clamp(V3(-160, 0, -160), V3(160, 90, 160));
   }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {

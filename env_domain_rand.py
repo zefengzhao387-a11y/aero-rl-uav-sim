@@ -20,10 +20,10 @@ class DomainRandomizedInterceptEnv:
     """
 
     DT = 0.05
-    MAX_STEPS = 140
+    MAX_STEPS = 280
     GRAVITY = 9.81
-    R_CAPTURE = 1.25
-    R_GOAL = 2.00
+    R_CAPTURE = 2.40
+    R_GOAL = 4.50
     STEREO_FB = 640.0 * 0.22
     STEREO_DISP_STD_PX = 0.65
     STEREO_ANG_STD_RAD = 0.0035
@@ -35,7 +35,7 @@ class DomainRandomizedInterceptEnv:
         self.num_envs = num_envs
         self.device = device
         self.regime = regime
-        self.goal = torch.tensor([0.0, 0.0, 6.0], device=device).unsqueeze(0).expand(num_envs, 3)
+        self.goal = torch.tensor([0.0, 0.0, 12.0], device=device).unsqueeze(0).expand(num_envs, 3)
         self.reset()
 
     def _alloc_buffers(self):
@@ -47,8 +47,8 @@ class DomainRandomizedInterceptEnv:
         self.own_roll = torch.zeros(n, device=d)
         self.own_yaw = torch.zeros(n, device=d)
 
-        self.v_max = torch.full((n,), 14.5, device=d)
-        self.a_max = torch.full((n,), 16.5, device=d)
+        self.v_max = torch.full((n,), 24.0, device=d)
+        self.a_max = torch.full((n,), 22.5, device=d)
         self.tau_vel = torch.full((n,), 0.38, device=d)
         self.drag_coeff = torch.full((n,), 0.12, device=d)
         self.wind_vec = torch.zeros((n, 3), device=d)
@@ -95,59 +95,59 @@ class DomainRandomizedInterceptEnv:
         reg = self.regime
 
         if reg == "domain_rand":
-            self.v_max[idx] = torch.empty(n, device=d).uniform_(13.0, 16.0)
-            self.a_max[idx] = torch.empty(n, device=d).uniform_(13.5, 19.5)
-            self.tau_vel[idx] = torch.empty(n, device=d).uniform_(0.22, 0.58)
-            self.drag_coeff[idx] = torch.empty(n, device=d).uniform_(0.09, 0.16)
-            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-3.5, 3.5)
-            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-3.5, 3.5)
-            self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.8, 0.8)
+            self.v_max[idx] = torch.empty(n, device=d).uniform_(22.0, 26.0)
+            self.a_max[idx] = torch.empty(n, device=d).uniform_(19.5, 25.5)
+            self.tau_vel[idx] = torch.empty(n, device=d).uniform_(0.24, 0.56)
+            self.drag_coeff[idx] = torch.empty(n, device=d).uniform_(0.07, 0.13)
+            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-4.0, 4.0)
+            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-4.0, 4.0)
+            self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.9, 0.9)
             self.cam_mount_up[idx] = torch.empty(n, device=d).uniform_(math.radians(10.0), math.radians(22.0))
             self.fov_v_half[idx] = torch.empty(n, device=d).uniform_(math.radians(21.0), math.radians(34.0))
             self.noise_scale[idx] = torch.empty(n, device=d).uniform_(0.6, 1.8)
             self.drop_prob[idx] = torch.empty(n, device=d).uniform_(0.02, 0.10)
         elif reg == "low_to_high":
-            self.v_max[idx] = 14.5
-            self.a_max[idx] = 16.5
+            self.v_max[idx] = 24.0
+            self.a_max[idx] = 22.5
             self.tau_vel[idx] = 0.38
-            self.drag_coeff[idx] = 0.12
-            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-1.8, 1.8)
-            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-2.0, 1.0)
+            self.drag_coeff[idx] = 0.10
+            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-2.0, 2.0)
+            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-2.2, 1.2)
             self.wind_vec[idx, 2] = 0.0
             self.cam_mount_up[idx] = math.radians(15.0)
             self.fov_v_half[idx] = math.radians(23.0)
             self.noise_scale[idx] = 1.0
             self.drop_prob[idx] = 0.05
         elif reg == "high_to_low":
-            self.v_max[idx] = 14.5
-            self.a_max[idx] = 16.5
+            self.v_max[idx] = 24.0
+            self.a_max[idx] = 22.5
             self.tau_vel[idx] = 0.38
-            self.drag_coeff[idx] = 0.12
-            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-1.8, 1.8)
-            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-1.8, 1.8)
+            self.drag_coeff[idx] = 0.10
+            self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-2.0, 2.0)
+            self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-2.0, 2.0)
             self.wind_vec[idx, 2] = 0.0
             self.cam_mount_up[idx] = math.radians(14.0)
             self.fov_v_half[idx] = math.radians(24.0)
             self.noise_scale[idx] = 1.0
             self.drop_prob[idx] = 0.05
         elif reg == "strong_wind":
-            self.v_max[idx] = 14.5
-            self.a_max[idx] = 16.5
+            self.v_max[idx] = 24.0
+            self.a_max[idx] = 22.5
             self.tau_vel[idx] = 0.42
-            self.drag_coeff[idx] = 0.14
+            self.drag_coeff[idx] = 0.12
             w_ang = torch.empty(n, device=d).uniform_(0.0, 2 * math.pi)
-            self.wind_vec[idx, 0] = 4.2 * torch.cos(w_ang)
-            self.wind_vec[idx, 1] = 4.2 * torch.sin(w_ang)
-            self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.7, 0.7)
+            self.wind_vec[idx, 0] = 5.2 * torch.cos(w_ang)
+            self.wind_vec[idx, 1] = 5.2 * torch.sin(w_ang)
+            self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.8, 0.8)
             self.cam_mount_up[idx] = math.radians(15.0)
             self.fov_v_half[idx] = math.radians(24.0)
             self.noise_scale[idx] = 1.1
             self.drop_prob[idx] = 0.05
         elif reg == "heavy_noise":
-            self.v_max[idx] = 14.5
-            self.a_max[idx] = 16.5
+            self.v_max[idx] = 24.0
+            self.a_max[idx] = 22.5
             self.tau_vel[idx] = 0.38
-            self.drag_coeff[idx] = 0.12
+            self.drag_coeff[idx] = 0.10
             self.wind_vec[idx] = 0.0
             self.cam_mount_up[idx] = math.radians(15.0)
             self.fov_v_half[idx] = math.radians(24.0)
@@ -157,36 +157,36 @@ class DomainRandomizedInterceptEnv:
             raise ValueError(f"Unknown regime: {reg}")
 
         base_heading = torch.empty(n, device=d).uniform_(-math.pi, math.pi)
-        own_r = torch.empty(n, device=d).uniform_(13.0, 17.0)
+        own_r = torch.empty(n, device=d).uniform_(42.0, 56.0)
         self.own_pos[idx, 0] = -own_r * torch.cos(base_heading)
         self.own_pos[idx, 1] = -own_r * torch.sin(base_heading)
 
         tgt_az_off = torch.empty(n, device=d).uniform_(-0.75, 0.75)
-        tgt_r = torch.empty(n, device=d).uniform_(17.5, 23.0)
+        tgt_r = torch.empty(n, device=d).uniform_(60.0, 80.0)
         tgt_ang = base_heading + tgt_az_off
         self.tgt_pos[idx, 0] = tgt_r * torch.cos(tgt_ang)
         self.tgt_pos[idx, 1] = tgt_r * torch.sin(tgt_ang)
 
         if reg == "low_to_high":
-            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(2.5, 4.5)
-            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(8.5, 11.5)
+            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(6.0, 11.0)
+            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(24.0, 34.0)
         elif reg == "high_to_low":
-            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(10.5, 13.5)
-            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(5.0, 7.5)
+            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(28.0, 36.0)
+            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(12.0, 19.0)
         else:
-            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(2.5, 13.0)
-            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(5.0, 11.5)
+            self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(6.0, 34.0)
+            self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(12.0, 34.0)
 
         self.own_vel[idx] = 0.0
         self.own_acc[idx] = 0.0
         self.own_pitch[idx] = 0.0
         self.own_roll[idx] = 0.0
 
-        self.tgt_speed[idx] = torch.empty(n, device=d).uniform_(6.4, 8.2)
-        self.tgt_weave_amp[idx] = torch.empty(n, device=d).uniform_(1.6, 3.6)
-        self.tgt_weave_freq[idx] = torch.empty(n, device=d).uniform_(1.0, 2.0)
+        self.tgt_speed[idx] = torch.empty(n, device=d).uniform_(11.0, 14.0)
+        self.tgt_weave_amp[idx] = torch.empty(n, device=d).uniform_(2.8, 6.0)
+        self.tgt_weave_freq[idx] = torch.empty(n, device=d).uniform_(0.6, 1.3)
         self.tgt_weave_phase[idx] = torch.empty(n, device=d).uniform_(0.0, 2 * math.pi)
-        self.tgt_turn_bias[idx] = torch.empty(n, device=d).uniform_(-2.5, 2.5)
+        self.tgt_turn_bias[idx] = torch.empty(n, device=d).uniform_(-3.5, 3.5)
 
         to_goal = self.goal[idx] - self.tgt_pos[idx]
         self.tgt_vel[idx] = to_goal / (torch.norm(to_goal, dim=-1, keepdim=True) + 1e-8) * self.tgt_speed[idx].unsqueeze(-1)
@@ -201,7 +201,7 @@ class DomainRandomizedInterceptEnv:
         self.est_pos[idx] = self.own_pos[idx] + los0 * noisy_r0.unsqueeze(-1)
         est_to_g = self.goal[idx] - self.est_pos[idx]
         est_dir_g = est_to_g / (torch.norm(est_to_g, dim=-1, keepdim=True) + 1e-8)
-        self.est_vel[idx] = est_dir_g * 7.0 + torch.randn((n, 3), device=d) * 2.0
+        self.est_vel[idx] = est_dir_g * 12.0 + torch.randn((n, 3), device=d) * 2.5
         self.est_sigma[idx] = sigma0
 
         self.steps[idx] = 0
@@ -215,7 +215,8 @@ class DomainRandomizedInterceptEnv:
 
     def _stereo_depth_std(self, dist: torch.Tensor, idx=None) -> torch.Tensor:
         ns = self.noise_scale if idx is None else self.noise_scale[idx]
-        return ns * (dist * dist / self.STEREO_FB) * self.STEREO_DISP_STD_PX
+        # UWB + Camera LOS cooperative range fusion model for 100m-class open-field engagement
+        return ns * (0.35 + 0.012 * dist)
 
     def _refresh_pip(self, idx=None):
         sl = slice(None) if idx is None else idx
@@ -227,8 +228,8 @@ class DomainRandomizedInterceptEnv:
         n = p_tgt.shape[0]
 
         dist_g = torch.norm(goal - p_tgt, dim=-1, keepdim=True)
-        spd = torch.clamp(torch.norm(v_tgt, dim=-1, keepdim=True), min=2.0, max=12.0)
-        turn_len = torch.minimum(0.38 * dist_g, 1.4 * spd)
+        spd = torch.clamp(torch.norm(v_tgt, dim=-1, keepdim=True), min=3.0, max=20.0)
+        turn_len = torch.minimum(0.38 * dist_g, 2.2 * spd)
         c1 = p_tgt + v_tgt * (turn_len / spd)
         c2 = goal + 0.25 * (p_tgt - goal)
 
@@ -339,7 +340,7 @@ class DomainRandomizedInterceptEnv:
         dir_g = to_g / d_g
         perp = torch.stack([-dir_g[:, 1], dir_g[:, 0], torch.zeros_like(dir_g[:, 0])], dim=-1)
         perp = perp / (torch.norm(perp, dim=-1, keepdim=True) + 1e-8)
-        taper = torch.clamp((d_g.squeeze(-1) - 2.0) / 14.0, 0.0, 1.0)
+        taper = torch.clamp((d_g.squeeze(-1) - 6.0) / 36.0, 0.0, 1.0)
         lat_speed = taper * (
             self.tgt_turn_bias
             + self.tgt_weave_amp * torch.cos(self.tgt_weave_freq * t_sec + self.tgt_weave_phase)
@@ -382,7 +383,7 @@ class DomainRandomizedInterceptEnv:
             0.985 * self.est_vel + (k_vel / dt) * innov,
             0.98 * self.est_vel,
         )
-        self.est_vel = torch.clamp(self.est_vel, -14.0, 14.0)
+        self.est_vel = torch.clamp(self.est_vel, -24.0, 24.0)
         self.est_sigma = torch.where(detected, sigma_r, torch.clamp(self.est_sigma + 0.55, max=10.0))
         self.blind_steps = torch.where(in_fov, torch.zeros_like(self.blind_steps), self.blind_steps + 1)
 
@@ -402,13 +403,13 @@ class DomainRandomizedInterceptEnv:
         el_ratio = torch.abs(el_err) / self.fov_v_half
         fov_pen = torch.where(
             in_fov,
-            0.22 * torch.clamp(el_ratio - 0.72, min=0.0) ** 2,
-            0.85 + 0.30 * torch.clamp(el_ratio - 1.0, max=2.0),
+            0.30 * torch.clamp(el_ratio - 0.68, min=0.0) ** 2,
+            1.45 + 0.45 * torch.clamp(el_ratio - 1.0, max=2.0),
         )
         ctrl_pen = 0.0025 * torch.sum((acc / amax) ** 2, dim=-1)
 
-        reward = 0.15 * progress - fov_pen - ctrl_pen
-        reward = torch.where(captured, reward + 25.0 + 0.95 * tgt_to_goal, reward)
+        reward = 0.075 * progress - fov_pen - ctrl_pen
+        reward = torch.where(captured, reward + 30.0 + 0.35 * tgt_to_goal, reward)
         reward = torch.where(goal_breached, reward - 18.0, reward)
         reward = torch.where(timeout, reward - 10.0, reward)
 
@@ -430,15 +431,15 @@ class DomainRandomizedInterceptEnv:
         est_el_err = torch.atan2(est_rel[:, 2], est_hd) - (self.cam_mount_up - self.own_pitch)
 
         vmax = self.v_max.unsqueeze(-1)
-        rel_est_loc = self.to_local_frame(est_rel) / 25.0
+        rel_est_loc = self.to_local_frame(est_rel) / 110.0
         rel_vel_loc = self.to_local_frame(self.est_vel - self.own_vel) / vmax
-        pip_vec_loc = self.to_local_frame(self.pip_point - self.own_pos) / 25.0
+        pip_vec_loc = self.to_local_frame(self.pip_point - self.own_pos) / 110.0
         base_v_loc = self.to_local_frame(self.pip_base_vel) / vmax
         own_v_loc = self.to_local_frame(self.own_vel) / vmax
 
         scalars = torch.stack([
             torch.clamp(self.est_sigma / 5.0, 0.0, 2.0),
-            torch.clamp((self.pip_t_arr - self.pip_t_eq) / 3.0, -1.5, 1.5),
+            torch.clamp((self.pip_t_arr - self.pip_t_eq) / 8.0, -1.5, 1.5),
             self.own_pitch / 0.8,
             self.own_roll / 0.8,
             torch.clamp(est_el_err / self.fov_v_half, -2.5, 2.5),

@@ -167,8 +167,18 @@ function drawRadar(ep, st, t) {
   if (!surface) return;
   const { ctx, w } = surface;
   const s = w / 170,
-    rad = 73,
-    scale = rad / 31;
+    rad = 73;
+  let maxCoord = 31;
+  if (ep.frames?.length) {
+    const f0 = ep.frames[0];
+    maxCoord = Math.max(
+      maxCoord,
+      Math.hypot(f0.own[0], f0.own[1]) * 1.15,
+      Math.hypot(f0.tgt[0], f0.tgt[1]) * 1.15
+    );
+  }
+  for (const g of ep.goals || []) maxCoord = Math.max(maxCoord, Math.hypot(g[0], g[1]) * 1.2);
+  const scale = rad / maxCoord;
   ctx.save();
   ctx.translate(w / 2, w / 2);
   ctx.scale(s, s);
@@ -373,7 +383,26 @@ function drawFpvHud(st, ep, cam) {
   const proj = st.tgt3.clone().project(cam);
   const x = (proj.x + 1) * w * 0.5,
     y = (1 - proj.y) * h * 0.5;
-  if (!lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
+  const det = st.det;
+  if (det && det.detected && det.bbox) {
+    const [bx1, by1, bx2, by2] = det.bbox;
+    const rx1 = (bx1 / 640) * w,
+      ry1 = (by1 / 360) * h,
+      rx2 = (bx2 / 640) * w,
+      ry2 = (by2 / 360) * h;
+    const rw = Math.max(10 * f, rx2 - rx1),
+      rh = Math.max(8 * f, ry2 - ry1);
+    const rcx = (rx1 + rx2) * 0.5,
+      rcy = (ry1 + ry2) * 0.5;
+    ctx.strokeStyle = '#52f7b8';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(rcx - rw * 0.5, rcy - rh * 0.5, rw, rh);
+    reticle(ctx, rcx, rcy, Math.max(rw, rh) * 0.65, '#52f7b8', 1.4);
+    ctx.fillStyle = '#52f7b8';
+    ctx.font = '700 ' + 11 * f + 'px ' + numFont;
+    const tag = 'DEIM ' + det.conf.toFixed(2) + ' · ' + st.sep.toFixed(1) + 'm';
+    ctx.fillText(tag, clamp(rcx - rw * 0.5, 4, w - 115 * f), clamp(rcy - rh * 0.5 - 5, 13, h - 18));
+  } else if (!lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
     const d = clamp((w * 0.56) / Math.max(1, st.sep), 10 * f, Math.min(w, h) * 0.195);
     reticle(ctx, x, y, d, color, 1.8);
     ctx.fillStyle = color;
@@ -388,10 +417,20 @@ function drawFpvHud(st, ep, cam) {
     ctx.fillText(lost ? '目标离开视场' : '目标在画幅外', w / 2, h / 2 + 4);
   }
   ctx.restore();
-  setText('fpvStatus', lost ? '脱锁' : '已锁定');
-  $('fpvStatus').classList.toggle('lost', lost);
+  const detLabel = det
+    ? det.detected
+      ? 'DEIM ' + det.conf.toFixed(2)
+      : lost
+        ? '脱锁'
+        : 'DEIM 未检出'
+    : lost
+      ? '脱锁'
+      : '已锁定';
+  setText('fpvStatus', detLabel);
+  $('fpvStatus').classList.toggle('lost', lost || (det && !det.detected));
   setText('m_att', 'PIT ' + (st.pitch >= 0 ? '+' : '') + st.pitch.toFixed(1) + '°');
-  setText('uncertainty', 'σ ' + st.sigma.toFixed(2) + ' m');
+  const immTag = st.immMode ? st.immMode + ' · ' : '';
+  setText('uncertainty', immTag + 'σ ' + st.sigma.toFixed(2) + ' m');
 }
 function buildBeliefs(ep) {
   const row = $('beliefBars');

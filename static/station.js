@@ -806,8 +806,11 @@ async function createStation(scene, sky) {
     moving = [],
     layouts = new Map();
   let current = null;
-  buildHarbor(scene, steady, moving);
-  await buildDeck(scene, sky);
+  const bayRoot = new THREE.Group();
+  bayRoot.scale.set(3.2, 2.0, 3.2);
+  scene.add(bayRoot);
+  buildHarbor(bayRoot, steady, moving);
+  await buildDeck(bayRoot, sky);
   function layout(data) {
     const key = JSON.stringify([data.obstacles, data.goals]);
     if (current) current.visible = false;

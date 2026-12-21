@@ -26,18 +26,18 @@ HERE = Path(__file__).resolve().parent
 RESULTS = HERE / "results"
 
 
-# 3 Protected Goal Towers (A, B, C) & 3 Tall 3D Building Obstacles
+# 3 Protected Goal Towers (A, B, C) & 3 Sparse Open-Field Relay Towers (100m-Class Scale)
 GOALS_NP = np.array([
-    [-11.0, 2.0, 6.0],   # Tower A (Left)
-    [0.0, 7.5, 6.0],     # Tower B (Center)
-    [11.0, 2.0, 6.0],    # Tower C (Right)
+    [-42.0, 12.0, 12.0],   # Tower A (Left)
+    [0.0, 32.0, 12.0],     # Tower B (Center)
+    [42.0, 12.0, 12.0],    # Tower C (Right)
 ], dtype=np.float32)
 
-# Cylindrical/Box 3D Building Obstacles: [x, y, radius, height]
+# Sparse 3D Relay/Pylon Obstacles: [x, y, radius, height] (wide open airspace!)
 OBSTACLES_NP = np.array([
-    [-5.5, -4.5, 1.9, 13.5],
-    [5.5, -4.5, 1.9, 13.5],
-    [0.0, 0.5, 1.7, 13.0],
+    [-22.0, -14.0, 3.2, 26.0],
+    [22.0, -14.0, 3.2, 26.0],
+    [0.0, 4.0, 2.8, 24.0],
 ], dtype=np.float32)
 
 
@@ -51,10 +51,10 @@ class MultiGoalObstacleEnv:
     """
 
     DT = 0.05
-    MAX_STEPS = 160
+    MAX_STEPS = 300
     GRAVITY = 9.81
-    R_CAPTURE = 1.35
-    R_GOAL = 2.00
+    R_CAPTURE = 2.50
+    R_GOAL = 4.50
     STEREO_FB = 640.0 * 0.22
     STEREO_DISP_STD_PX = 0.65
     STEREO_ANG_STD_RAD = 0.0035
@@ -79,8 +79,8 @@ class MultiGoalObstacleEnv:
         self.own_roll = torch.zeros(n, device=d)
         self.own_yaw = torch.zeros(n, device=d)
 
-        self.v_max = torch.full((n,), 15.0, device=d)
-        self.a_max = torch.full((n,), 17.5, device=d)
+        self.v_max = torch.full((n,), 24.0, device=d)
+        self.a_max = torch.full((n,), 22.5, device=d)
         self.tau_vel = torch.full((n,), 0.36, device=d)
         self.wind_vec = torch.zeros((n, 3), device=d)
         self.cam_mount_up = torch.full((n,), math.radians(16.0), device=d)
@@ -122,29 +122,29 @@ class MultiGoalObstacleEnv:
                 return self._build_obs()
 
         n, d = len(idx), self.device
-        self.v_max[idx] = torch.empty(n, device=d).uniform_(14.0, 16.0)
-        self.a_max[idx] = torch.empty(n, device=d).uniform_(15.5, 19.5)
+        self.v_max[idx] = torch.empty(n, device=d).uniform_(22.0, 26.0)
+        self.a_max[idx] = torch.empty(n, device=d).uniform_(20.0, 25.0)
         self.tau_vel[idx] = torch.empty(n, device=d).uniform_(0.26, 0.48)
-        self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-2.8, 2.8)
-        self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-2.8, 2.8)
-        self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.5, 0.5)
-        self.cam_mount_up[idx] = math.radians(16.0)
+        self.wind_vec[idx, 0] = torch.empty(n, device=d).uniform_(-3.5, 3.5)
+        self.wind_vec[idx, 1] = torch.empty(n, device=d).uniform_(-3.5, 3.5)
+        self.wind_vec[idx, 2] = torch.empty(n, device=d).uniform_(-0.6, 0.6)
+        self.cam_mount_up[idx] = math.radians(15.0)
         self.fov_v_half[idx] = math.radians(24.0)
 
-        # Interceptor starts behind the obstacle line guarding all 3 towers
-        self.own_pos[idx, 0] = torch.empty(n, device=d).uniform_(-3.0, 3.0)
-        self.own_pos[idx, 1] = torch.empty(n, device=d).uniform_(-15.5, -12.5)
-        self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(3.2, 7.5)
+        # Interceptor starts in wide-open south sector (~125-150 m from intruder!)
+        self.own_pos[idx, 0] = torch.empty(n, device=d).uniform_(-10.0, 10.0)
+        self.own_pos[idx, 1] = torch.empty(n, device=d).uniform_(-36.0, -28.0)
+        self.own_pos[idx, 2] = torch.empty(n, device=d).uniform_(8.0, 16.0)
         self.own_vel[idx] = 0.0
         self.own_acc[idx] = 0.0
         self.own_pitch[idx] = 0.0
         self.own_roll[idx] = 0.0
 
-        # Intruder approaches from north (Y = 19..24 m), choosing a true goal and (with feint_prob) a decoy!
-        self.tgt_pos[idx, 0] = torch.empty(n, device=d).uniform_(-10.0, 10.0)
-        self.tgt_pos[idx, 1] = torch.empty(n, device=d).uniform_(19.5, 24.5)
-        self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(7.5, 10.5)
-        self.tgt_speed[idx] = torch.empty(n, device=d).uniform_(6.5, 8.0)
+        # Intruder approaches from far north (Y = 92..112 m), choosing a true goal and (with feint_prob) a decoy!
+        self.tgt_pos[idx, 0] = torch.empty(n, device=d).uniform_(-36.0, 36.0)
+        self.tgt_pos[idx, 1] = torch.empty(n, device=d).uniform_(92.0, 112.0)
+        self.tgt_pos[idx, 2] = torch.empty(n, device=d).uniform_(18.0, 28.0)
+        self.tgt_speed[idx] = torch.empty(n, device=d).uniform_(11.0, 13.5)
 
         true_g = torch.randint(0, 3, (n,), device=d)
         shift = torch.randint(1, 3, (n,), device=d)
@@ -152,7 +152,7 @@ class MultiGoalObstacleEnv:
         do_feint = torch.rand(n, device=d) < self.feint_prob
         self.true_goal_idx[idx] = true_g
         self.decoy_goal_idx[idx] = torch.where(do_feint, decoy_g, true_g)
-        self.feint_switch_step[idx] = torch.randint(18, 36, (n,), device=d)  # Switch after 0.9~1.8 s!
+        self.feint_switch_step[idx] = torch.randint(40, 80, (n,), device=d)  # Switch after 2.0~4.0 s!
 
         active_g = self.goals[self.decoy_goal_idx[idx]]
         to_g = active_g - self.tgt_pos[idx]
@@ -162,10 +162,10 @@ class MultiGoalObstacleEnv:
         self.own_yaw[idx] = torch.atan2(rel0[:, 1], rel0[:, 0])
 
         r0 = torch.norm(rel0, dim=-1)
-        sigma0 = (r0 * r0 / self.STEREO_FB) * self.STEREO_DISP_STD_PX
+        sigma0 = 0.35 + 0.012 * r0
         los0 = rel0 / (r0.unsqueeze(-1) + 1e-8)
         self.est_pos[idx] = self.own_pos[idx] + los0 * torch.clamp(r0 + torch.randn_like(r0) * sigma0, min=2.0).unsqueeze(-1)
-        self.est_vel[idx] = torch.tensor([0.0, -7.0, -0.3], device=d) + torch.randn((n, 3), device=d) * 1.6
+        self.est_vel[idx] = torch.tensor([0.0, -12.0, -0.4], device=d) + torch.randn((n, 3), device=d) * 2.0
         self.est_sigma[idx] = sigma0
         self.belief[idx] = 1.0 / 3.0
 
@@ -188,7 +188,7 @@ class MultiGoalObstacleEnv:
         v_dir = self.est_vel / v_nrm  # (N, 3)
         cos_align = torch.sum(dir_g * v_dir.unsqueeze(1), dim=-1)  # (N, 3) in [-1, 1]
         # Likelihood favors alignment with velocity and proximity to tower
-        log_lik = 3.2 * cos_align - 0.04 * dist
+        log_lik = 3.2 * cos_align - 0.012 * dist
         # Exponential forgetting factor (0.86) allows fast adaptation when target breaks a feint!
         log_post = 0.86 * torch.log(torch.clamp(self.belief, min=1e-4)) + 0.35 * log_lik
         self.belief = torch.softmax(log_post, dim=-1)
@@ -206,8 +206,8 @@ class MultiGoalObstacleEnv:
         n = p_tgt.shape[0]
 
         dist_g = torch.norm(exp_goal - p_tgt, dim=-1, keepdim=True)
-        spd = torch.clamp(torch.norm(v_tgt, dim=-1, keepdim=True), min=2.5, max=11.0)
-        turn_len = torch.minimum(0.35 * dist_g, 1.3 * spd)
+        spd = torch.clamp(torch.norm(v_tgt, dim=-1, keepdim=True), min=3.0, max=20.0)
+        turn_len = torch.minimum(0.35 * dist_g, 2.2 * spd)
         c1 = p_tgt + v_tgt * (turn_len / spd)
         c2 = exp_goal + 0.25 * (p_tgt - exp_goal)
 
@@ -248,12 +248,12 @@ class MultiGoalObstacleEnv:
         pos = self.own_pos  # (N, 3)
         for m in range(self.obstacles.shape[0]):
             ox, oy, rad, h_obs = self.obstacles[m]
-            below_top = pos[:, 2] < (h_obs + 0.6)
+            below_top = pos[:, 2] < (h_obs + 1.5)
             dx = pos[:, 0] - ox
             dy = pos[:, 1] - oy
             dist_xy = torch.hypot(dx, dy) + 1e-6
-            clearance = dist_xy - (rad + 0.65)
-            near = below_top & (clearance < 2.4)
+            clearance = dist_xy - (rad + 1.6)
+            near = below_top & (clearance < 8.5)
             if not near.any():
                 continue
             nx = dx / dist_xy
@@ -261,7 +261,7 @@ class MultiGoalObstacleEnv:
             # Inward radial speed toward building (positive if moving INTO building)
             v_rad = v_safe[:, 0] * nx + v_safe[:, 1] * ny
             # CBF condition: v_rad >= -gamma * clearance
-            min_v_rad = -1.6 * torch.clamp(clearance, min=0.0) + 2.2 * torch.clamp(-clearance + 0.35, min=0.0)
+            min_v_rad = -1.4 * torch.clamp(clearance, min=0.0) + 4.5 * torch.clamp(-clearance + 1.0, min=0.0)
             push = torch.clamp(min_v_rad - v_rad, min=0.0)
             # Also add smooth tangential slide so it flows cleanly around the pillar instead of stalling!
             tx, ty = -ny, nx
@@ -378,7 +378,7 @@ class MultiGoalObstacleEnv:
         self.az_err = az_err
 
         pred_pos = self.est_pos + self.est_vel * dt
-        sigma_r = (true_r * true_r / self.STEREO_FB) * self.STEREO_DISP_STD_PX
+        sigma_r = 0.35 + 0.012 * true_r
         los_m = true_rel / (true_r.unsqueeze(-1) + 1e-8) + torch.randn_like(true_rel) * self.STEREO_ANG_STD_RAD
         los_m = los_m / (torch.norm(los_m, dim=-1, keepdim=True) + 1e-8)
         meas_pos = self.own_pos + los_m * torch.clamp(true_r + torch.randn_like(true_r) * sigma_r, min=1.0).unsqueeze(-1)
@@ -388,7 +388,7 @@ class MultiGoalObstacleEnv:
         innov = meas_pos - pred_pos
         self.est_pos = torch.where(detected.unsqueeze(-1), pred_pos + kp * innov, pred_pos)
         self.est_vel = torch.where(detected.unsqueeze(-1), 0.985 * self.est_vel + (kv / dt) * innov, 0.98 * self.est_vel)
-        self.est_vel = torch.clamp(self.est_vel, -14.0, 14.0)
+        self.est_vel = torch.clamp(self.est_vel, -24.0, 24.0)
         self.est_sigma = torch.where(detected, sigma_r, torch.clamp(self.est_sigma + 0.55, max=10.0))
         self.blind_steps = torch.where(in_fov, torch.zeros_like(self.blind_steps), self.blind_steps + 1)
 
@@ -414,14 +414,14 @@ class MultiGoalObstacleEnv:
         el_ratio = torch.abs(el_err) / self.fov_v_half
         fov_pen = torch.where(
             in_fov,
-            0.20 * torch.clamp(el_ratio - 0.72, min=0.0) ** 2,
-            0.85 + 0.28 * torch.clamp(el_ratio - 1.0, max=2.0),
+            0.18 * torch.clamp(el_ratio - 0.72, min=0.0) ** 2,
+            0.85 + 0.25 * torch.clamp(el_ratio - 1.0, max=2.0),
         )
-        obs_pen = 1.6 * torch.clamp(1.6 - obs_clear, min=0.0) ** 2
-        ctrl_pen = 0.002 * torch.sum((acc / amax) ** 2, dim=-1)
+        obs_pen = 1.5 * torch.clamp(3.5 - obs_clear, min=0.0) ** 2
+        ctrl_pen = 0.0015 * torch.sum((acc / amax) ** 2, dim=-1)
 
-        reward = 0.15 * progress - fov_pen - obs_pen - ctrl_pen
-        reward = torch.where(captured, reward + 28.0 + 0.85 * tgt_to_goal, reward)
+        reward = 0.14 * progress - fov_pen - obs_pen - ctrl_pen
+        reward = torch.where(captured, reward + 55.0 + 0.55 * tgt_to_goal, reward)
         reward = torch.where(collided, reward - 26.0, reward)
         reward = torch.where(goal_breached, reward - 18.0, reward)
         reward = torch.where(timeout, reward - 10.0, reward)
@@ -451,24 +451,24 @@ class MultiGoalObstacleEnv:
 
         scalars = torch.stack([
             torch.clamp(self.est_sigma / 5.0, 0.0, 2.0),
-            torch.clamp((self.pip_t_arr - self.pip_t_eq) / 3.0, -1.5, 1.5),
+            torch.clamp((self.pip_t_arr - self.pip_t_eq) / 8.0, -1.5, 1.5),
             self.own_pitch / 0.8,
             self.own_roll / 0.8,
             torch.clamp(est_el_e / self.fov_v_half, -2.5, 2.5),
             torch.clamp(est_az_e / self.FOV_H_HALF_RAD, -2.5, 2.5),
             torch.clamp(self.blind_steps.float() / 10.0, 0.0, 2.0),
             entropy,
-            torch.clamp(obs_clear / 5.0, -0.5, 2.0),
+            torch.clamp(obs_clear / 15.0, -0.5, 2.0),
         ], dim=-1)
 
         return torch.cat([
-            self.to_local_frame(est_rel) / 25.0,
+            self.to_local_frame(est_rel) / 110.0,
             self.to_local_frame(self.est_vel - self.own_vel) / vmax,
-            self.to_local_frame(self.pip_point - self.own_pos) / 25.0,
+            self.to_local_frame(self.pip_point - self.own_pos) / 110.0,
             self.to_local_frame(self.pip_base_vel) / vmax,
             self.to_local_frame(self.own_vel) / vmax,
             self.belief,
-            torch.clamp(self.to_local_frame(obs_vec) / 10.0, -2.0, 2.0),
+            torch.clamp(self.to_local_frame(obs_vec) / 30.0, -2.0, 2.0),
             scalars,
         ], dim=-1)  # 15 + 3 + 3 + 9 = 30-D!
 

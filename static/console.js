@@ -1,9 +1,9 @@
 'use strict';
 
 const scenarios = {
-  multi_goal_obs: { code: '03', name: '多目标佯攻', desc: '三塔防御 · 绕障拦截' },
-  low_to_high: { code: '01', name: '低空爬升', desc: '单塔防御 · 窄视场追踪' },
-  high_to_low: { code: '02', name: '高空俯冲', desc: '单塔防御 · 低位拦截' },
+  multi_goal_obs: { code: '03', name: '百米多目标佯攻', desc: 'DEIM + IMM 全链路 · 三塔百米空旷拦截' },
+  low_to_high: { code: '01', name: '百米低空爬升', desc: 'DEIM + IMM 全链路 · 远距窄视场追踪' },
+  high_to_low: { code: '02', name: '百米高空俯冲', desc: 'DEIM + IMM 全链路 · 远距低位拦截' },
 };
 const outcomes = {
   captured: '拦截成功',

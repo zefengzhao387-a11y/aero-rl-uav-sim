@@ -12,9 +12,11 @@ from pathlib import Path
 import urllib.parse
 import webbrowser
 
+import numpy as np
 import torch
 
 from env_domain_rand import DomainRandomizedInterceptEnv
+from full_chain_perception import AdaptiveIMM3DTracker, RealDetectorEngine, cam_basis_from_attitude
 from train_multi_goal_obs import GOALS_NP, MultiGoalObstacleEnv, OBSTACLES_NP
 
 
@@ -37,6 +39,74 @@ class PolicyBank:
 
 
 BANK = PolicyBank()
+DET_ENGINE = None
+
+
+def _get_detector():
+    global DET_ENGINE
+    if DET_ENGINE is None:
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        DET_ENGINE = RealDetectorEngine.get(dev)
+    return DET_ENGINE
+
+
+def _run_full_chain_perception_step(
+    env,
+    tracker: AdaptiveIMM3DTracker,
+    step_idx: int,
+    last_det: dict,
+    rng: np.random.Generator,
+    noise_scale: float,
+    fov_h_half_rad: float,
+) -> tuple[dict, str]:
+    """Run user's real DEIM detector (10 Hz) + UWB range fusion + real Adaptive IMM 3D tracker."""
+    det_eng = _get_detector()
+    own_np = env.own_pos[0].cpu().numpy().astype(np.float64)
+    tgt_np = env.tgt_pos[0].cpu().numpy().astype(np.float64)
+    yaw = float(env.own_yaw[0].item())
+    pitch = float(env.own_pitch[0].item())
+    roll = float(env.own_roll[0].item())
+    mount = float(env.cam_mount_up[0].item())
+    fov_v = float(env.fov_v_half[0].item())
+
+    # 10 Hz detector cadence (every 2 physics steps at 20 Hz)
+    if step_idx % 2 == 0 or last_det is None:
+        frame_bgr, gt = det_eng.render_onboard_frame(
+            own_np, tgt_np, yaw, pitch, roll, mount, fov_h_half_rad, fov_v
+        )
+        det = det_eng.detect(frame_bgr)
+        if det["detected"] and det["bbox"] is not None:
+            x1, y1, x2, y2 = det["bbox"]
+            u_c = 0.5 * (x1 + x2)
+            v_c = 0.5 * (y1 + y2)
+            fwd, right, up = cam_basis_from_attitude(yaw, pitch, roll, mount)
+            ray_c = np.array([
+                (u_c - gt["cx"]) / gt["fx"],
+                (gt["cy"] - v_c) / gt["fy"],
+                1.0,
+            ], dtype=np.float64)
+            ray_w = ray_c[2] * fwd + ray_c[0] * right + ray_c[1] * up
+            ray_w /= max(np.linalg.norm(ray_w), 1e-8)
+            true_r = float(np.linalg.norm(tgt_np - own_np))
+            sigma_uwb = noise_scale * (0.35 + 0.012 * true_r)
+            r_uwb = max(1.0, true_r + float(rng.normal(0.0, sigma_uwb)))
+            z_meas = own_np + ray_w * r_uwb
+            est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, z_meas)
+            env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+            env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+            env.est_sigma[0] = float(sigma_uwb)
+        else:
+            est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
+            env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+            env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+            env.est_sigma[0] = min(10.0, float(env.est_sigma[0].item()) + 0.45)
+        return det, imm_mode
+    else:
+        # Hold last detection box between 10 Hz frames, coast IMM smoothly
+        est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
+        env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+        env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+        return last_det, imm_mode
 
 
 def _vec3(t) -> list:
@@ -56,10 +126,15 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
+        tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
+        tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
+        rng = np.random.default_rng(seed + 1000)
+        last_det = None
         frames = []
-        fov_c, steps_c = 0, 0
+        fov_c, det_c, steps_c = 0, 0, 0
+        infer_times = []
         outcome = "timeout"
-        for _ in range(env.MAX_STEPS):
+        for step_i in range(env.MAX_STEPS):
             if method == "PIP":
                 v_cmd, use_cbf = env.naive_single_goal_pip_vel(), False
             elif method == "APN":
@@ -75,8 +150,19 @@ def run_interactive_sim(params: dict) -> dict:
                 use_cbf = True
 
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
+            det, imm_mode = _run_full_chain_perception_step(
+                env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD
+            )
+            last_det = det
+            env._update_bayesian_belief()
+            env._refresh_pip()
+            obs = env._build_obs()
+
             in_f = bool(info["in_fov"][0].item())
             fov_c += int(in_f)
+            det_c += int(bool(det["detected"]))
+            if step_i % 2 == 0:
+                infer_times.append(det["infer_ms"])
             steps_c += 1
             frames.append({
                 "own": _vec3(env.own_pos),
@@ -95,6 +181,8 @@ def run_interactive_sim(params: dict) -> dict:
                 "sigma": round(float(env.est_sigma[0].item()), 2),
                 "t_eq": round(float(env.pip_t_eq[0].item()), 2),
                 "belief": [round(float(b), 3) for b in env.belief[0].tolist()],
+                "det": det,
+                "imm_mode": imm_mode,
             })
             if info["collided"][0]:
                 outcome = "collided"
@@ -111,6 +199,9 @@ def run_interactive_sim(params: dict) -> dict:
             "method": method,
             "outcome": outcome,
             "fov_keep_pct": round(100.0 * fov_c / max(1, steps_c), 1),
+            "det_rate_pct": round(100.0 * det_c / max(1, steps_c), 1),
+            "detector_model": "DEIM-HardMined (3.72M)",
+            "mean_infer_ms": round(float(np.mean(infer_times)) if infer_times else 0.0, 1),
             "min_sep_m": round(min(f["sep"] for f in frames), 2),
             "goals": GOALS_NP.tolist(),
             "true_goal_idx": int(env.true_goal_idx[0].item()),
@@ -131,11 +222,16 @@ def run_interactive_sim(params: dict) -> dict:
     ang = (seed * 0.93) % (2 * math.pi)
     env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
     env.noise_scale[0] = noise_scale
+    tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
+    tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
+    rng = np.random.default_rng(seed + 2000)
+    last_det = None
     frames = []
-    fov_c, steps_c = 0, 0
+    fov_c, det_c, steps_c = 0, 0, 0
+    infer_times = []
     outcome = "timeout"
 
-    for _ in range(env.MAX_STEPS):
+    for step_i in range(env.MAX_STEPS):
         if method == "APN":
             v_cmd = env.baseline_pn_velocity()
         elif method == "PIP":
@@ -148,8 +244,18 @@ def run_interactive_sim(params: dict) -> dict:
                 v_cmd = env.pip_base_vel.clone()
 
         obs, _, done, info = env.step(v_cmd)
+        det, imm_mode = _run_full_chain_perception_step(
+            env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD
+        )
+        last_det = det
+        env._refresh_pip()
+        obs = env._build_obs()
+
         in_f = bool(info["in_fov"][0].item())
         fov_c += int(in_f)
+        det_c += int(bool(det["detected"]))
+        if step_i % 2 == 0:
+            infer_times.append(det["infer_ms"])
         steps_c += 1
         frames.append({
             "own": _vec3(env.own_pos),
@@ -168,6 +274,8 @@ def run_interactive_sim(params: dict) -> dict:
             "sigma": round(float(env.est_sigma[0].item()), 2),
             "t_eq": round(float(env.pip_t_eq[0].item()), 2),
             "belief": [1.0],
+            "det": det,
+            "imm_mode": imm_mode,
         })
         if info["captured"][0]:
             outcome = "captured"
@@ -181,8 +289,11 @@ def run_interactive_sim(params: dict) -> dict:
         "method": method,
         "outcome": outcome,
         "fov_keep_pct": round(100.0 * fov_c / max(1, steps_c), 1),
+        "det_rate_pct": round(100.0 * det_c / max(1, steps_c), 1),
+        "detector_model": "DEIM-HardMined (3.72M)",
+        "mean_infer_ms": round(float(np.mean(infer_times)) if infer_times else 0.0, 1),
         "min_sep_m": round(min(f["sep"] for f in frames), 2),
-        "goals": [[0.0, 0.0, 6.0]],
+        "goals": [[0.0, 0.0, 12.0]],
         "true_goal_idx": 0,
         "decoy_goal_idx": 0,
         "feint_switch_step": -1,

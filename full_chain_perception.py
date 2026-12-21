@@ -200,8 +200,8 @@ class RealDetectorEngine:
             gt_info["u"] = float(u)
             gt_info["v"] = float(v)
             if 0 <= u < width and 0 <= v < height:
-                # True perspective span in pixels (with realistic optical tele-zoom factor 1.8x for 100m tracking lens)
-                span_px = max(3.5, (fx * drone_span_m * 1.8) / z_c)
+                # True perspective span in pixels (high-res 1080p->640 crop / optical tracking zoom equivalent)
+                span_px = max(4.2, (fx * drone_span_m * 2.4) / z_c)
                 gt_info["proj_px"] = float(span_px)
                 iu, iv = int(round(u)), int(round(v))
                 arm = max(2, int(round(span_px * 0.48)))

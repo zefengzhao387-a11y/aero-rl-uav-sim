@@ -171,19 +171,19 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
-        # Park interceptor on a high diagonal panoramic sentry tower ([±36, -48, 34m]) with 104°x64° wide-angle overlook!
+        # Park interceptor on a high diagonal panoramic sentry tower ([±32, -36, 31m]) with 104°x64° wide-angle overlook!
         env.fov_v_half[0] = math.radians(32.0)
         pad_pos = env.own_pos[0].clone()
-        pad_pos[0] = -36.0 if (seed % 2 == 0) else 36.0
-        pad_pos[1] = -48.0
-        pad_pos[2] = 34.0
+        pad_pos[0] = -32.0 if (seed % 2 == 0) else 32.0
+        pad_pos[1] = -36.0
+        pad_pos[2] = 31.0
         env.own_pos[0] = pad_pos
         # Aim panoramic camera diagonally across the center of the 3-tower bay so ALL 3 towers + intruder are in view!
         bay_center = torch.tensor([0.0, 26.0, 14.0])
         rel_bay = bay_center - env.own_pos[0]
         env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
-        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 10.0
-        env.est_pos[0, 1] = env.est_pos[0, 1] + 10.0
+        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 14.0
+        env.est_pos[0, 1] = env.est_pos[0, 1] + 14.0
         env.feint_switch_step[0] = env.feint_switch_step[0] + 20
         env._refresh_pip()
         obs = env._build_obs()

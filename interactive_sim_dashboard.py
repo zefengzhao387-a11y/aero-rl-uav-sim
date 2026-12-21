@@ -16,7 +16,12 @@ import numpy as np
 import torch
 
 from env_domain_rand import DomainRandomizedInterceptEnv
-from full_chain_perception import AdaptiveIMM3DTracker, RealDetectorEngine, cam_basis_from_attitude
+from full_chain_perception import (
+    AdaptiveIMM3DTracker,
+    RealDetectorEngine,
+    apply_ibvs_fov_cbf,
+    cam_basis_from_attitude,
+)
 from train_multi_goal_obs import GOALS_NP, MultiGoalObstacleEnv, OBSTACLES_NP
 
 
@@ -147,6 +152,21 @@ def run_interactive_sim(params: dict) -> dict:
                     v_cmd = env.pip_base_vel + 0.85 * env.v_max.unsqueeze(-1) * env.from_local_frame(torch.tanh(raw))
                 else:
                     v_cmd = env.pip_base_vel
+                v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
+                    v_cmd[0].cpu().numpy(),
+                    env.own_pos[0].cpu().numpy(),
+                    env.own_vel[0].cpu().numpy(),
+                    env.est_pos[0].cpu().numpy(),
+                    float(env.own_yaw[0].item()),
+                    float(env.cam_mount_up[0].item()),
+                    float(env.fov_v_half[0].item()),
+                    float(env.tau_vel[0].item()),
+                    float(env.v_max[0].item()),
+                    last_det,
+                )
+                v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
+                if last_det is not None and last_det.get("detected"):
+                    env.own_yaw[0] = env.own_yaw[0] + yaw_rate_ibvs * env.DT * 0.45
                 use_cbf = True
 
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
@@ -242,6 +262,21 @@ def run_interactive_sim(params: dict) -> dict:
                 v_cmd = env.pip_base_vel + 0.85 * env.v_max.unsqueeze(-1) * env.from_local_frame(torch.tanh(raw))
             else:
                 v_cmd = env.pip_base_vel.clone()
+            v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
+                v_cmd[0].cpu().numpy(),
+                env.own_pos[0].cpu().numpy(),
+                env.own_vel[0].cpu().numpy(),
+                env.est_pos[0].cpu().numpy(),
+                float(env.own_yaw[0].item()),
+                float(env.cam_mount_up[0].item()),
+                float(env.fov_v_half[0].item()),
+                float(env.tau_vel[0].item()),
+                float(env.v_max[0].item()),
+                last_det,
+            )
+            v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
+            if last_det is not None and last_det.get("detected"):
+                env.own_yaw[0] = env.own_yaw[0] + yaw_rate_ibvs * env.DT * 0.45
 
         obs, _, done, info = env.step(v_cmd)
         det, imm_mode = _run_full_chain_perception_step(

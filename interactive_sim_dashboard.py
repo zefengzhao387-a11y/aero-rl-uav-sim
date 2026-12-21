@@ -171,17 +171,17 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
-        # Park interceptor on an unobstructed elevated sentry launch pad (offset from center obstacle [0, 4])
+        # Park interceptor on a commanding diagonal panoramic sentry tower (above all 24-26m towers -> zero occlusion!)
         pad_pos = env.own_pos[0].clone()
-        pad_pos[0] = -11.5 if (seed % 2 == 0) else 11.5
-        pad_pos[1] = -34.0
-        pad_pos[2] = 10.5
+        pad_pos[0] = -26.0 if (seed % 2 == 0) else 26.0
+        pad_pos[1] = -32.0
+        pad_pos[2] = 27.0
         env.own_pos[0] = pad_pos
         rel0 = env.tgt_pos[0] - env.own_pos[0]
         env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))
-        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 18.0
-        env.est_pos[0, 1] = env.est_pos[0, 1] + 18.0
-        env.feint_switch_step[0] = env.feint_switch_step[0] + 24
+        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 16.0
+        env.est_pos[0, 1] = env.est_pos[0, 1] + 16.0
+        env.feint_switch_step[0] = env.feint_switch_step[0] + 22
         env._refresh_pip()
         obs = env._build_obs()
 
@@ -341,12 +341,17 @@ def run_interactive_sim(params: dict) -> dict:
     env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
     env.noise_scale[0] = noise_scale
     pad_pos = env.own_pos[0].clone()
-    pad_pos[2] = float(max(8.5, pad_pos[2].item()))
+    pad_pos[2] = 16.0 if scenario == "low_to_high" else 24.0
     env.own_pos[0] = pad_pos
-    # Pull intruder 20m further along incoming radial direction for sentry-detect-scramble window
+    if scenario == "high_to_low":
+        env.tgt_pos[0, 2] = max(21.0, float(env.tgt_pos[0, 2].item()))
+        env.est_pos[0, 2] = env.tgt_pos[0, 2]
+    # Pull intruder 16m further along incoming radial direction for sentry-detect-scramble window
     t_dir = env.tgt_pos[0, :2] / (torch.norm(env.tgt_pos[0, :2]) + 1e-6)
-    env.tgt_pos[0, :2] = env.tgt_pos[0, :2] + t_dir * 20.0
-    env.est_pos[0, :2] = env.est_pos[0, :2] + t_dir * 20.0
+    env.tgt_pos[0, :2] = env.tgt_pos[0, :2] + t_dir * 16.0
+    env.est_pos[0, :2] = env.est_pos[0, :2] + t_dir * 16.0
+    rel0 = env.tgt_pos[0] - env.own_pos[0]
+    env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))
     env._refresh_pip()
     obs = env._build_obs()
 

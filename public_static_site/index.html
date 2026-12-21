@@ -6381,7 +6381,8 @@ function drawFpvHud(st, ep, cam) {
     ctx.textAlign = 'center';
     ctx.font = '600 ' + 12 * f + 'px ' + cnFont;
     ctx.fillText('塔楼遮挡 · IMM 盲飞外推', w / 2, h / 2 + 4);
-  } else if (!liveOn && !lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
+  } else if (!liveOn && !det && !lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
+    // Fallback only for legacy non-DEIM packs without det field
     const d = clamp((w * 0.56) / Math.max(1, st.sep), 10 * f, Math.min(w, h) * 0.195);
     reticle(ctx, x, y, d, color, 1.8);
     ctx.fillStyle = color;
@@ -6390,10 +6391,14 @@ function drawFpvHud(st, ep, cam) {
   } else {
     ctx.fillStyle = '#0a1018ac';
     ctx.fillRect(0, h / 2 - 12, w, 24);
-    ctx.fillStyle = liveOn ? AMBER : color;
+    ctx.fillStyle = liveOn || det ? AMBER : color;
     ctx.textAlign = 'center';
     ctx.font = '600 ' + 12 * f + 'px ' + cnFont;
-    ctx.fillText(liveOn ? '真3D画面 · DEIM 未检出' : lost ? '目标离开视场' : '目标在画幅外', w / 2, h / 2 + 4);
+    ctx.fillText(
+      liveOn ? '真3D画面 · DEIM 未检出' : det && !lost ? 'DEIM 未检出 · IMM 外推' : lost ? '目标离开视场' : '目标在画幅外',
+      w / 2,
+      h / 2 + 4
+    );
   }
   ctx.restore();
   const detLabel = liveOn

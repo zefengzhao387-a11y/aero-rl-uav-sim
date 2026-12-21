@@ -497,7 +497,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache" if path.suffix == ".html" else "public, max-age=86400")
+        self.send_header("Cache-Control", "no-cache" if path.suffix in (".html", ".js", ".css") else "public, max-age=86400")
         self.end_headers()
         self.wfile.write(data)
 

@@ -163,6 +163,8 @@ def run_interactive_sim(params: dict) -> dict:
                     float(env.tau_vel[0].item()),
                     float(env.v_max[0].item()),
                     last_det,
+                    wind_vec=env.wind_vec[0].cpu().numpy(),
+                    a_max=float(env.a_max[0].item()),
                 )
                 v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
                 if last_det is not None and last_det.get("detected"):
@@ -273,6 +275,8 @@ def run_interactive_sim(params: dict) -> dict:
                 float(env.tau_vel[0].item()),
                 float(env.v_max[0].item()),
                 last_det,
+                wind_vec=env.wind_vec[0].cpu().numpy(),
+                a_max=float(env.a_max[0].item()),
             )
             v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
             if last_det is not None and last_det.get("detected"):

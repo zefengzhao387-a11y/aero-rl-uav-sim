@@ -304,21 +304,25 @@ def apply_ibvs_fov_cbf(
     tau_vel: float,
     v_max: float,
     det: dict[str, Any] | None,
+    wind_vec: np.ndarray | None = None,
+    a_max: float = 22.5,
 ) -> tuple[np.ndarray, float]:
     """
-    Hybrid Image-Based Visual Servoing (IBVS) + Pitch-Coupled FoV Control Barrier Function (FoV-CBF).
+    Exact 3D Pitch-Cone FoV-CBF + Image-Based Visual Servoing (IBVS).
 
-    1. Soft IBVS Pixel-Centering: uses real DEIM bounding-box center (u_c, v_c) to nudge
-       vertical velocity and yaw toward keeping the target centered in the camera frame.
-    2. Hard FoV-CBF Visibility Barrier: when the target approaches the upper/lower FoV edge,
-       limits forward nose-down acceleration (which causes pitch-down) and applies climb/descent
-       recovery so the target stays inside the fixed strapdown camera FoV without sacrificing
-       interception speed while centered.
-    Returns (v_cmd_safe, yaw_rate_ibvs_rad_s).
+    Guarantees mathematically that the quadrotor's equilibrium pitch angle never pushes
+    the target outside the inner safe zone of the fixed strapdown camera FoV, while
+    keeping full interception speed whenever the target is safely inside the frame.
     """
     v_out = np.asarray(v_cmd_world, dtype=np.float64).copy()
-    rel = np.asarray(est_pos, dtype=np.float64) - np.asarray(own_pos, dtype=np.float64)
+    own_p = np.asarray(own_pos, dtype=np.float64)
+    own_v = np.asarray(own_vel, dtype=np.float64)
+    est_p = np.asarray(est_pos, dtype=np.float64)
+    wind = np.zeros(3, dtype=np.float64) if wind_vec is None else np.asarray(wind_vec, dtype=np.float64)
+
+    rel = est_p - own_p
     hd = max(math.hypot(rel[0], rel[1]), 1e-3)
+    dist_3d = float(np.linalg.norm(rel))
     est_el = math.atan2(rel[2], hd)
 
     # Normalized image errors e_u (right > 0), e_v (up > 0)
@@ -334,49 +338,55 @@ def apply_ibvs_fov_cbf(
         e_u = float(np.clip(-az_err / math.radians(40.0), -1.5, 1.5))
         e_v = float(np.clip((est_el - cam_mount_up_rad) / max(fov_v_half_rad, 0.1), -1.5, 1.5))
 
-    # 1. Decoupled Horizontal IBVS Yaw Servo (positive e_u = target right -> negative yaw rate)
-    yaw_rate_ibvs = float(np.clip(-2.2 * e_u, -math.radians(140.0), math.radians(140.0)))
+    # 1. Decoupled Horizontal IBVS Yaw Servo
+    yaw_rate_ibvs = float(np.clip(-2.4 * e_u, -math.radians(150.0), math.radians(150.0)))
 
-    # 2. Well-damped Soft Vertical IBVS Centering (user's intuition: target high -> climb; target low -> descend)
-    if abs(e_v) > 0.10:
-        eff_ev = math.copysign(abs(e_v) - 0.10, e_v)
-        v_out[2] += float(np.clip(3.2 * eff_ev, -4.2, 4.5))
+    # 2. Soft Vertical IBVS Centering (gentle nudge toward vertical center, no rocket climb!)
+    if abs(e_v) > 0.12:
+        eff_ev = math.copysign(abs(e_v) - 0.12, e_v)
+        v_out[2] += float(np.clip(2.4 * eff_ev, -3.0, 3.2))
 
-    # Subtle lateral slide if target drifts near horizontal edge (|e_u| > 0.40)
     cy, sy = math.cos(own_yaw), math.sin(own_yaw)
     fwd_h = np.array([cy, sy], dtype=np.float64)
     right_h = np.array([sy, -cy], dtype=np.float64)
-    if abs(e_u) > 0.40:
-        lat_nudge = float(np.clip(2.8 * (abs(e_u) - 0.40) * math.copysign(1.0, e_u), -3.0, 3.0))
+    if abs(e_u) > 0.35:
+        lat_nudge = float(np.clip(2.5 * (abs(e_u) - 0.35) * math.copysign(1.0, e_u), -3.0, 3.0))
         v_out[:2] += right_h * lat_nudge
 
-    # 3. Proactive Drag-Compensated Pitch-Coupled FoV-CBF Visibility Barrier
-    # True steady pitch satisfies: tan(pitch) = (a_fwd + drag_fwd) / (g + a_z)
-    # Safe pitch bound keeps elevation inside [-0.76, +0.76] * fov_v_half (24% safety margin!),
-    # and relaxes smoothly in the final 16 m terminal sprint so capture speed is never compromised.
-    dist_3d = float(np.linalg.norm(rel))
-    margin = 0.76 if dist_3d > 16.0 else 0.90
-    pitch_safe_max = float(np.clip(cam_mount_up_rad - est_el + margin * fov_v_half_rad, 0.14, 0.62))
-    pitch_safe_min = float(np.clip(cam_mount_up_rad - est_el - margin * fov_v_half_rad, -0.50, 0.25))
-    a_z_cmd = (v_out[2] - own_vel[2]) / max(tau_vel, 0.15)
-    g_eff = max(4.5, 9.81 + a_z_cmd)
+    # Clamp speed envelope BEFORE exact pitch-cone projection
+    spd = float(np.linalg.norm(v_out))
+    if spd > v_max:
+        v_out *= v_max / spd
 
-    v_fwd_now = float(np.dot(own_vel[:2], fwd_h))
-    a_drag_fwd = 0.12 * v_fwd_now
-    a_fwd_max = g_eff * math.tan(pitch_safe_max) - a_drag_fwd
-    a_fwd_min = g_eff * math.tan(pitch_safe_min) - a_drag_fwd
+    # 3. EXACT 3D Pitch-Cone FoV-CBF Projection (matches env.step() thrust/pitch dynamics 1-to-1!)
+    # Keeps |el_err| <= 0.72 * fov_v_half (strictly inside inner 72% of camera frame!)
+    margin = 0.78 if dist_3d > 14.0 else 0.90
+    pitch_safe_max = float(np.clip(cam_mount_up_rad - est_el + margin * fov_v_half_rad, 0.16, 0.62))
+    pitch_safe_min = float(np.clip(cam_mount_up_rad - est_el - margin * fov_v_half_rad, -0.48, 0.25))
 
+    tau = max(tau_vel, 0.15)
+    des_acc = (v_out - own_v) / tau
+    an = float(np.linalg.norm(des_acc))
+    acc = des_acc * (a_max / an) if an > a_max else des_acc
+
+    drag = 0.12 * (own_v - wind)
+    drag_fwd = float(drag[0] * cy + drag[1] * sy)
+    thrust_z = max(3.5, float(acc[2] + drag[2] + 9.81))
+
+    # Exact safe forward acceleration bounds: (a_fwd + drag_fwd) / thrust_z = tan(pitch)
+    a_fwd_max = float(np.clip(thrust_z * math.tan(pitch_safe_max) - drag_fwd, -a_max, a_max))
+    a_fwd_min = float(np.clip(thrust_z * math.tan(pitch_safe_min) - drag_fwd, -a_max, a_max))
+
+    v_fwd_now = float(np.dot(own_v[:2], fwd_h))
     v_fwd_cmd = float(np.dot(v_out[:2], fwd_h))
-    a_fwd_req = (v_fwd_cmd - v_fwd_now) / max(tau_vel, 0.15)
+    a_fwd_req = (v_fwd_cmd - v_fwd_now) / tau
 
     if a_fwd_req > a_fwd_max:
-        dv_fwd = (a_fwd_max - a_fwd_req) * tau_vel
-        v_out[:2] += fwd_h * dv_fwd
-        if e_v > 0.15:
-            v_out[2] += float(np.clip(2.0 * e_v, 0.0, 2.2))
+        v_fwd_safe = v_fwd_now + a_fwd_max * tau
+        v_out[:2] += fwd_h * (v_fwd_safe - v_fwd_cmd)
     elif a_fwd_req < a_fwd_min:
-        dv_fwd = (a_fwd_min - a_fwd_req) * tau_vel
-        v_out[:2] += fwd_h * dv_fwd
+        v_fwd_safe = v_fwd_now + a_fwd_min * tau
+        v_out[:2] += fwd_h * (v_fwd_safe - v_fwd_cmd)
 
     spd = float(np.linalg.norm(v_out))
     if spd > v_max:

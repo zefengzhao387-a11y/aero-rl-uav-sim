@@ -171,15 +171,14 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
-        # Park interceptor on a high diagonal panoramic sentry tower ([±32, -36, 31m]) with 104°x64° wide-angle overlook!
+        # Park interceptor on a high panoramic sentry tower ([±28, -42, 38m]) looking down -14° over the entire bay!
         env.fov_v_half[0] = math.radians(32.0)
         pad_pos = env.own_pos[0].clone()
-        pad_pos[0] = -32.0 if (seed % 2 == 0) else 32.0
-        pad_pos[1] = -36.0
-        pad_pos[2] = 31.0
+        pad_pos[0] = -28.0 if (seed % 2 == 0) else 28.0
+        pad_pos[1] = -42.0
+        pad_pos[2] = 38.0
         env.own_pos[0] = pad_pos
-        # Aim panoramic camera diagonally across the center of the 3-tower bay so ALL 3 towers + intruder are in view!
-        bay_center = torch.tensor([0.0, 26.0, 14.0])
+        bay_center = torch.tensor([0.0, 22.0, 12.0])
         rel_bay = bay_center - env.own_pos[0]
         env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
         env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 14.0
@@ -247,9 +246,9 @@ def run_interactive_sim(params: dict) -> dict:
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
             if phase in ("SENTRY", "ASSESSING"):
                 _hold_on_sentry_pad(env, pad_pos)
-                # Keep panoramic overlook yaw aimed across entire 3-tower bay while parked
+                # Keep panoramic overlook yaw aimed across entire 3-tower bay while parked, tilted down -14°
                 env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
-                env.cam_mount_up[0] = math.radians(-6.0)
+                env.cam_mount_up[0] = math.radians(-14.0)
             else:
                 env.cam_mount_up[0] = math.radians(15.0)
             det, imm_mode = _run_full_chain_perception_step(
@@ -420,7 +419,7 @@ def run_interactive_sim(params: dict) -> dict:
         if phase in ("SENTRY", "ASSESSING"):
             _hold_on_sentry_pad(env, pad_pos)
             env.own_yaw[0] = math.atan2(float(rel_bay_s[1].item()), float(rel_bay_s[0].item()))
-            env.cam_mount_up[0] = math.radians(-5.0)
+            env.cam_mount_up[0] = math.radians(-12.0)
         else:
             env.cam_mount_up[0] = math.radians(15.0)
         det, imm_mode = _run_full_chain_perception_step(

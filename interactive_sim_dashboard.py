@@ -171,13 +171,17 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
-        # Park interceptor on elevated sentry launch pad; pull intruder 20m further out for sentry-detect-scramble window
+        # Park interceptor on an unobstructed elevated sentry launch pad (offset from center obstacle [0, 4])
         pad_pos = env.own_pos[0].clone()
-        pad_pos[2] = float(max(8.5, pad_pos[2].item()))
+        pad_pos[0] = -11.5 if (seed % 2 == 0) else 11.5
+        pad_pos[1] = -34.0
+        pad_pos[2] = 10.5
         env.own_pos[0] = pad_pos
-        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 20.0
-        env.est_pos[0, 1] = env.est_pos[0, 1] + 20.0
-        env.feint_switch_step[0] = env.feint_switch_step[0] + 26
+        rel0 = env.tgt_pos[0] - env.own_pos[0]
+        env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))
+        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 18.0
+        env.est_pos[0, 1] = env.est_pos[0, 1] + 18.0
+        env.feint_switch_step[0] = env.feint_switch_step[0] + 24
         env._refresh_pip()
         obs = env._build_obs()
 
@@ -249,17 +253,20 @@ def run_interactive_sim(params: dict) -> dict:
             env._refresh_pip()
             obs = env._build_obs()
 
-            # Threat & Auto-Scramble State Machine
-            threat_score = _assess_attack_intent(
-                env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), GOALS_NP
+            # STRICT Detection-Driven Threat & Auto-Scramble State Machine (NO blind timed takeoff!)
+            if det["detected"]:
+                det_streak += 1
+            threat_score = (
+                _assess_attack_intent(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), GOALS_NP)
+                if det_streak >= 2
+                else 0.0
             )
             if phase in ("SENTRY", "ASSESSING"):
-                if det["detected"]:
-                    det_streak += 1
+                if det_streak >= 2:
                     phase = "ASSESSING"
-                if det_streak >= 4 and (threat_score >= 0.45 or step_i >= 28):
+                if det_streak >= 4 and threat_score >= 0.45:
                     threat_streak += 1
-                if threat_streak >= 16 or step_i >= 32:
+                if threat_streak >= 14:
                     phase = "SCRAMBLE"
                     scramble_step = step_i
             elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:
@@ -405,16 +412,20 @@ def run_interactive_sim(params: dict) -> dict:
         env._refresh_pip()
         obs = env._build_obs()
 
-        threat_score = _assess_attack_intent(
-            env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), [[0.0, 0.0, 12.0]]
+        # STRICT Detection-Driven Threat & Auto-Scramble State Machine (NO blind timed takeoff!)
+        if det["detected"]:
+            det_streak += 1
+        threat_score = (
+            _assess_attack_intent(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), [[0.0, 0.0, 12.0]])
+            if det_streak >= 2
+            else 0.0
         )
         if phase in ("SENTRY", "ASSESSING"):
-            if det["detected"]:
-                det_streak += 1
+            if det_streak >= 2:
                 phase = "ASSESSING"
-            if det_streak >= 4 and (threat_score >= 0.45 or step_i >= 28):
+            if det_streak >= 4 and threat_score >= 0.45:
                 threat_streak += 1
-            if threat_streak >= 16 or step_i >= 32:
+            if threat_streak >= 14:
                 phase = "SCRAMBLE"
                 scramble_step = step_i
         elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:

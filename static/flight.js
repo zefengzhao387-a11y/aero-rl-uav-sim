@@ -45,6 +45,8 @@ function sampleFlight(ep, time) {
     belief,
     det: f0.det || null,
     immMode: f0.imm_mode || '',
+    phase: f0.phase || '',
+    threat: f0.threat || 0,
     idx,
     frame,
     progress: frame / Math.max(1, frames.length - 1),

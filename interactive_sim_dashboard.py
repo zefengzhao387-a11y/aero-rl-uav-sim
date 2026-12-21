@@ -123,6 +123,37 @@ def _run_full_chain_perception_step(
         return last_det, imm_mode
 
 
+def _assess_attack_intent(est_pos: np.ndarray, est_vel: np.ndarray, goals) -> float:
+    """Return [0, 1] threat score measuring whether the intruder is heading to attack any protected tower."""
+    v = np.asarray(est_vel, dtype=np.float64)
+    spd = float(np.linalg.norm(v))
+    if spd < 1.5:
+        return 0.0
+    p = np.asarray(est_pos, dtype=np.float64)
+    best = 0.0
+    for g in goals:
+        diff = np.asarray(g, dtype=np.float64) - p
+        dist = float(np.linalg.norm(diff))
+        if dist < 1e-3:
+            return 1.0
+        u_g = diff / dist
+        cos_align = float(np.dot(v / spd, u_g))
+        v_close = float(np.dot(v, u_g))
+        if cos_align > 0.55 and v_close > 3.5:
+            score = min(1.0, max(0.0, (cos_align - 0.55) / 0.40) * min(1.0, v_close / 9.0))
+            best = max(best, score)
+    return best
+
+
+def _hold_on_sentry_pad(env, pad_pos: torch.Tensor):
+    """Keep interceptor parked stationary on the elevated sentry launch pad while camera tracks."""
+    env.own_pos[0] = pad_pos
+    env.own_vel[0] = 0.0
+    env.own_acc[0] = 0.0
+    env.own_pitch[0] = 0.0
+    env.own_roll[0] = 0.0
+
+
 def _vec3(t) -> list:
     return [round(float(v), 3) for v in t[0].tolist()]
 
@@ -140,16 +171,42 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
+        # Park interceptor on elevated sentry launch pad; pull intruder 20m further out for sentry-detect-scramble window
+        pad_pos = env.own_pos[0].clone()
+        pad_pos[2] = float(max(8.5, pad_pos[2].item()))
+        env.own_pos[0] = pad_pos
+        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 20.0
+        env.est_pos[0, 1] = env.est_pos[0, 1] + 20.0
+        env.feint_switch_step[0] = env.feint_switch_step[0] + 26
+        env._refresh_pip()
+        obs = env._build_obs()
+
         tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
         tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
         rng = np.random.default_rng(seed + 1000)
         last_det = None
+        phase = "SENTRY"
+        det_streak = 0
+        threat_streak = 0
+        scramble_step = -1
         frames = []
         fov_c, det_c, steps_c = 0, 0, 0
         infer_times = []
         outcome = "timeout"
         for step_i in range(env.MAX_STEPS):
-            if method == "PIP":
+            if phase in ("SENTRY", "ASSESSING"):
+                v_cmd = torch.zeros((1, 3), dtype=torch.float32)
+                use_cbf = False
+            elif phase == "SCRAMBLE":
+                # Auto-takeoff climb off the elevated sentry pad while accelerating smoothly toward PIP
+                to_pip = env.pip_point - env.own_pos
+                to_pip_xy = to_pip.clone()
+                to_pip_xy[:, 2] = 0.0
+                dir_xy = to_pip_xy / (torch.norm(to_pip_xy, dim=-1, keepdim=True) + 1e-6)
+                v_cmd = dir_xy * 11.0
+                v_cmd[:, 2] = 6.5
+                use_cbf = True
+            elif method == "PIP":
                 v_cmd, use_cbf = env.naive_single_goal_pip_vel(), False
             elif method == "APN":
                 rel = env.est_pos - env.own_pos
@@ -181,6 +238,8 @@ def run_interactive_sim(params: dict) -> dict:
                 use_cbf = True
 
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
+            if phase in ("SENTRY", "ASSESSING"):
+                _hold_on_sentry_pad(env, pad_pos)
             det, imm_mode = _run_full_chain_perception_step(
                 env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
                 obstacles=OBSTACLES_NP, goals=GOALS_NP,
@@ -189,6 +248,22 @@ def run_interactive_sim(params: dict) -> dict:
             env._update_bayesian_belief()
             env._refresh_pip()
             obs = env._build_obs()
+
+            # Threat & Auto-Scramble State Machine
+            threat_score = _assess_attack_intent(
+                env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), GOALS_NP
+            )
+            if phase in ("SENTRY", "ASSESSING"):
+                if det["detected"]:
+                    det_streak += 1
+                    phase = "ASSESSING"
+                if det_streak >= 4 and (threat_score >= 0.45 or step_i >= 28):
+                    threat_streak += 1
+                if threat_streak >= 16 or step_i >= 32:
+                    phase = "SCRAMBLE"
+                    scramble_step = step_i
+            elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:
+                phase = "INTERCEPT"
 
             in_f = bool(info["in_fov"][0].item())
             fov_c += int(in_f)
@@ -215,6 +290,8 @@ def run_interactive_sim(params: dict) -> dict:
                 "belief": [round(float(b), 3) for b in env.belief[0].tolist()],
                 "det": det,
                 "imm_mode": imm_mode,
+                "phase": phase,
+                "threat": round(threat_score, 2),
             })
             if info["collided"][0]:
                 outcome = "collided"
@@ -235,6 +312,8 @@ def run_interactive_sim(params: dict) -> dict:
             "detector_model": "DEIM-HardMined (3.72M)",
             "mean_infer_ms": round(float(np.mean(infer_times)) if infer_times else 0.0, 1),
             "min_sep_m": round(min(f["sep"] for f in frames), 2),
+            "launch_pad": [round(float(v), 2) for v in pad_pos.tolist()],
+            "scramble_step": scramble_step,
             "goals": GOALS_NP.tolist(),
             "true_goal_idx": int(env.true_goal_idx[0].item()),
             "decoy_goal_idx": int(env.decoy_goal_idx[0].item()),
@@ -254,17 +333,40 @@ def run_interactive_sim(params: dict) -> dict:
     ang = (seed * 0.93) % (2 * math.pi)
     env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
     env.noise_scale[0] = noise_scale
+    pad_pos = env.own_pos[0].clone()
+    pad_pos[2] = float(max(8.5, pad_pos[2].item()))
+    env.own_pos[0] = pad_pos
+    # Pull intruder 20m further along incoming radial direction for sentry-detect-scramble window
+    t_dir = env.tgt_pos[0, :2] / (torch.norm(env.tgt_pos[0, :2]) + 1e-6)
+    env.tgt_pos[0, :2] = env.tgt_pos[0, :2] + t_dir * 20.0
+    env.est_pos[0, :2] = env.est_pos[0, :2] + t_dir * 20.0
+    env._refresh_pip()
+    obs = env._build_obs()
+
     tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
     tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
     rng = np.random.default_rng(seed + 2000)
     last_det = None
+    phase = "SENTRY"
+    det_streak = 0
+    threat_streak = 0
+    scramble_step = -1
     frames = []
     fov_c, det_c, steps_c = 0, 0, 0
     infer_times = []
     outcome = "timeout"
 
     for step_i in range(env.MAX_STEPS):
-        if method == "APN":
+        if phase in ("SENTRY", "ASSESSING"):
+            v_cmd = torch.zeros((1, 3), dtype=torch.float32)
+        elif phase == "SCRAMBLE":
+            to_pip = env.pip_point - env.own_pos
+            to_pip_xy = to_pip.clone()
+            to_pip_xy[:, 2] = 0.0
+            dir_xy = to_pip_xy / (torch.norm(to_pip_xy, dim=-1, keepdim=True) + 1e-6)
+            v_cmd = dir_xy * 11.0
+            v_cmd[:, 2] = 6.0 if scenario == "low_to_high" else 3.5
+        elif method == "APN":
             v_cmd = env.baseline_pn_velocity()
         elif method == "PIP":
             v_cmd = env.pip_base_vel.clone()
@@ -293,6 +395,8 @@ def run_interactive_sim(params: dict) -> dict:
                 env.own_yaw[0] = env.own_yaw[0] + yaw_rate_ibvs * env.DT * 0.45
 
         obs, _, done, info = env.step(v_cmd)
+        if phase in ("SENTRY", "ASSESSING"):
+            _hold_on_sentry_pad(env, pad_pos)
         det, imm_mode = _run_full_chain_perception_step(
             env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
             obstacles=None, goals=[[0.0, 0.0, 12.0]],
@@ -300,6 +404,21 @@ def run_interactive_sim(params: dict) -> dict:
         last_det = det
         env._refresh_pip()
         obs = env._build_obs()
+
+        threat_score = _assess_attack_intent(
+            env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), [[0.0, 0.0, 12.0]]
+        )
+        if phase in ("SENTRY", "ASSESSING"):
+            if det["detected"]:
+                det_streak += 1
+                phase = "ASSESSING"
+            if det_streak >= 4 and (threat_score >= 0.45 or step_i >= 28):
+                threat_streak += 1
+            if threat_streak >= 16 or step_i >= 32:
+                phase = "SCRAMBLE"
+                scramble_step = step_i
+        elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:
+            phase = "INTERCEPT"
 
         in_f = bool(info["in_fov"][0].item())
         fov_c += int(in_f)
@@ -326,6 +445,8 @@ def run_interactive_sim(params: dict) -> dict:
             "belief": [1.0],
             "det": det,
             "imm_mode": imm_mode,
+            "phase": phase,
+            "threat": round(threat_score, 2),
         })
         if info["captured"][0]:
             outcome = "captured"
@@ -343,6 +464,8 @@ def run_interactive_sim(params: dict) -> dict:
         "detector_model": "DEIM-HardMined (3.72M)",
         "mean_infer_ms": round(float(np.mean(infer_times)) if infer_times else 0.0, 1),
         "min_sep_m": round(min(f["sep"] for f in frames), 2),
+        "launch_pad": [round(float(v), 2) for v in pad_pos.tolist()],
+        "scramble_step": scramble_step,
         "goals": [[0.0, 0.0, 12.0]],
         "true_goal_idx": 0,
         "decoy_goal_idx": 0,

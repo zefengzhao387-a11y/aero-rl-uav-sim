@@ -799,6 +799,52 @@ function buildGoals(group, goals, lights, rotating) {
   b.flush();
 }
 
+function buildLaunchPad(group, pad, lights) {
+  if (!pad) return;
+  const b = new Parts(group),
+    c = PORT;
+  const { x, y, z } = to3(pad);
+  const deckY = Math.max(0.4, y - 0.18);
+  // Concrete foundation + 4 steel truss columns supporting the elevated sentry launch deck
+  b.shade(x, z, 8, 8);
+  b.pole(x, 0.25, z, 2.6, 0.5, c.iron);
+  b.pole(x, deckY * 0.5, z, 0.55, deckY, c.shadow);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const lx = x + sx * 1.65,
+        lz = z + sz * 1.65;
+      b.beam([lx * 0.1 + x * 0.9 + sx * 1.85, 0.3, lz * 0.1 + z * 0.9 + sz * 1.85], [lx, deckY - 0.15, lz], 0.12, c.steel);
+      b.pole(lx, deckY + 0.18, lz, 0.08, 0.36, c.zinc);
+      lights.push(glow(group, lx, deckY + 0.42, lz, 0x4ef6e8, 0.95, 0.78));
+    }
+  }
+  // Elevated octagonal/circular sentry platform deck
+  b.pole(x, deckY - 0.12, z, 2.55, 0.24, c.iron);
+  b.pole(x, deckY, z, 2.35, 0.08, c.steel);
+  // Glowing cyan/amber launch ring on deck top
+  const ring = mesh(
+    group,
+    new THREE.RingGeometry(1.75, 1.98, 48),
+    unlit(0x52f7e2, { side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    x,
+    deckY + 0.055,
+    z,
+    false
+  );
+  ring.rotation.x = -Math.PI / 2;
+  const inner = mesh(
+    group,
+    new THREE.RingGeometry(0.55, 0.68, 32),
+    unlit(0xffbe42, { side: THREE.DoubleSide, transparent: true, opacity: 0.75 }),
+    x,
+    deckY + 0.058,
+    z,
+    false
+  );
+  inner.rotation.x = -Math.PI / 2;
+  b.flush();
+}
+
 // Reuse the two layouts on scenario changes. Only wind, time of day and the rigs vary per episode.
 async function createStation(scene, sky) {
   const steady = [],
@@ -812,7 +858,7 @@ async function createStation(scene, sky) {
   buildHarbor(bayRoot, steady, moving);
   await buildDeck(bayRoot, sky);
   function layout(data) {
-    const key = JSON.stringify([data.obstacles, data.goals]);
+    const key = JSON.stringify([data.obstacles, data.goals, data.launch_pad || null]);
     if (current) current.visible = false;
     if (!layouts.has(key)) {
       const group = new THREE.Group();
@@ -820,6 +866,7 @@ async function createStation(scene, sky) {
       layouts.set(key, group);
       buildGoals(group, data.goals, steady, moving);
       if (data.obstacles?.length) buildObstacles(group, data.obstacles, beacons);
+      if (data.launch_pad) buildLaunchPad(group, data.launch_pad, steady);
     }
     current = layouts.get(key);
     current.visible = true;

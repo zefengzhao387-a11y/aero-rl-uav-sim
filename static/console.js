@@ -583,15 +583,21 @@ function updateStats() {
         ? 'live'
         : '';
     $('m_outcome').dataset.state = icon;
+    const phaseMap = {
+      SENTRY: '高台待命 · 视觉警戒',
+      ASSESSING: '视觉锁定 · 评估企图',
+      SCRAMBLE: '确认威胁 · 自动起飞',
+      INTERCEPT: '高速拦截中',
+    };
     setText(
       'm_outcome',
       st.finished
         ? outcomes[first.ep.outcome]
         : control.playing
-          ? '推演中'
+          ? phaseMap[st.phase] || '推演中'
           : control.started
             ? '已暂停'
-            : '已就绪'
+            : '高台待命'
     );
     setText('m_sep', st.sep.toFixed(1));
     setText('m_fov', first.keep[st.idx]);

@@ -383,26 +383,38 @@ function drawFpvHud(st, ep, cam) {
   const proj = st.tgt3.clone().project(cam);
   const x = (proj.x + 1) * w * 0.5,
     y = (1 - proj.y) * h * 0.5;
-  const det = st.det;
+  const liveOn = typeof control !== 'undefined' && control.live3dDet && control.source === 'live';
+  const det = liveOn ? window._live3dDetResult || { detected: false, source: 'live_3d_fpv' } : st.det;
+  const occluded = !liveOn && !!(det && det.occluded);
   if (det && det.detected && det.bbox) {
     const [bx1, by1, bx2, by2] = det.bbox;
-    const rx1 = (bx1 / 640) * w,
-      ry1 = (by1 / 360) * h,
-      rx2 = (bx2 / 640) * w,
-      ry2 = (by2 / 360) * h;
+    const sw = det.img_w || 640,
+      sh = det.img_h || 360;
+    const rx1 = (bx1 / sw) * w,
+      ry1 = (by1 / sh) * h,
+      rx2 = (bx2 / sw) * w,
+      ry2 = (by2 / sh) * h;
     const rw = Math.max(10 * f, rx2 - rx1),
       rh = Math.max(8 * f, ry2 - ry1);
     const rcx = (rx1 + rx2) * 0.5,
       rcy = (ry1 + ry2) * 0.5;
-    ctx.strokeStyle = '#52f7b8';
+    const boxCol = liveOn ? '#38f5ff' : '#52f7b8';
+    ctx.strokeStyle = boxCol;
     ctx.lineWidth = 1.6;
     ctx.strokeRect(rcx - rw * 0.5, rcy - rh * 0.5, rw, rh);
-    reticle(ctx, rcx, rcy, Math.max(rw, rh) * 0.65, '#52f7b8', 1.4);
-    ctx.fillStyle = '#52f7b8';
+    reticle(ctx, rcx, rcy, Math.max(rw, rh) * 0.65, boxCol, 1.4);
+    ctx.fillStyle = boxCol;
     ctx.font = '700 ' + 11 * f + 'px ' + numFont;
-    const tag = 'DEIM ' + det.conf.toFixed(2) + ' · ' + st.sep.toFixed(1) + 'm';
-    ctx.fillText(tag, clamp(rcx - rw * 0.5, 4, w - 115 * f), clamp(rcy - rh * 0.5 - 5, 13, h - 18));
-  } else if (!lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
+    const tag = (liveOn ? '3D-DEIM ' : 'DEIM ') + det.conf.toFixed(2) + ' · ' + st.sep.toFixed(1) + 'm';
+    ctx.fillText(tag, clamp(rcx - rw * 0.5, 4, w - 125 * f), clamp(rcy - rh * 0.5 - 5, 13, h - 18));
+  } else if (occluded) {
+    ctx.fillStyle = '#0a1018ac';
+    ctx.fillRect(0, h / 2 - 12, w, 24);
+    ctx.fillStyle = AMBER;
+    ctx.textAlign = 'center';
+    ctx.font = '600 ' + 12 * f + 'px ' + cnFont;
+    ctx.fillText('塔楼遮挡 · IMM 盲飞外推', w / 2, h / 2 + 4);
+  } else if (!liveOn && !lost && proj.z <= 1 && x >= 0 && x <= w && y >= 0 && y <= h) {
     const d = clamp((w * 0.56) / Math.max(1, st.sep), 10 * f, Math.min(w, h) * 0.195);
     reticle(ctx, x, y, d, color, 1.8);
     ctx.fillStyle = color;
@@ -411,25 +423,31 @@ function drawFpvHud(st, ep, cam) {
   } else {
     ctx.fillStyle = '#0a1018ac';
     ctx.fillRect(0, h / 2 - 12, w, 24);
-    ctx.fillStyle = color;
+    ctx.fillStyle = liveOn ? AMBER : color;
     ctx.textAlign = 'center';
     ctx.font = '600 ' + 12 * f + 'px ' + cnFont;
-    ctx.fillText(lost ? '目标离开视场' : '目标在画幅外', w / 2, h / 2 + 4);
+    ctx.fillText(liveOn ? '真3D画面 · DEIM 未检出' : lost ? '目标离开视场' : '目标在画幅外', w / 2, h / 2 + 4);
   }
   ctx.restore();
-  const detLabel = det
+  const detLabel = liveOn
     ? det.detected
-      ? 'DEIM ' + det.conf.toFixed(2)
-      : lost
-        ? '脱锁'
-        : 'DEIM 未检出'
-    : lost
-      ? '脱锁'
-      : '已锁定';
+      ? '3D-DEIM ' + det.conf.toFixed(2)
+      : '3D 未检出'
+    : occluded
+      ? '塔楼遮挡'
+      : det
+        ? det.detected
+          ? 'DEIM ' + det.conf.toFixed(2)
+          : lost
+            ? '脱锁'
+            : 'DEIM 未检出'
+        : lost
+          ? '脱锁'
+          : '已锁定';
   setText('fpvStatus', detLabel);
-  $('fpvStatus').classList.toggle('lost', lost || (det && !det.detected));
+  $('fpvStatus').classList.toggle('lost', lost || occluded || (det && !det.detected));
   setText('m_att', 'PIT ' + (st.pitch >= 0 ? '+' : '') + st.pitch.toFixed(1) + '°');
-  const immTag = st.immMode ? st.immMode + ' · ' : '';
+  const immTag = liveOn && det.infer_ms ? det.infer_ms.toFixed(0) + 'ms · ' : st.immMode ? st.immMode + ' · ' : '';
   setText('uncertainty', immTag + 'σ ' + st.sigma.toFixed(2) + ' m');
 }
 function buildBeliefs(ep) {

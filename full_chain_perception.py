@@ -64,6 +64,51 @@ def cam_basis_from_attitude(
     return fwd, right, up
 
 
+def is_line_of_sight_occluded(
+    own_pos: np.ndarray,
+    tgt_pos: np.ndarray,
+    obstacles: list | np.ndarray | None = None,
+    goals: list | np.ndarray | None = None,
+) -> bool:
+    """Exact 3D ray-cylinder occlusion check against all obstacle buildings and goal towers."""
+    p0 = np.asarray(own_pos, dtype=np.float64)
+    p1 = np.asarray(tgt_pos, dtype=np.float64)
+    d = p1 - p0
+    d_xy2 = float(d[0] * d[0] + d[1] * d[1])
+    if d_xy2 < 1e-8:
+        return False
+
+    cylinders: list[tuple[float, float, float, float]] = []
+    if obstacles is not None:
+        for obs in obstacles:
+            cylinders.append((float(obs[0]), float(obs[1]), float(obs[2]), float(obs[3]) + 0.5))
+    if goals is not None:
+        for g in goals:
+            cylinders.append((float(g[0]), float(g[1]), 1.35, float(g[2]) + 1.0))
+
+    for cx, cy, rad, h_top in cylinders:
+        # Closest point on horizontal segment p0_xy -> p1_xy to cylinder center (cx, cy)
+        fx = p0[0] - cx
+        fy = p0[1] - cy
+        b = 2.0 * (fx * d[0] + fy * d[1])
+        c = fx * fx + fy * fy - rad * rad
+        disc = b * b - 4.0 * d_xy2 * c
+        if disc < 0.0:
+            continue
+        sq = math.sqrt(disc)
+        t1 = (-b - sq) / (2.0 * d_xy2)
+        t2 = (-b + sq) / (2.0 * d_xy2)
+        # Check intersection interval overlapping (0.02, 0.98)
+        t_enter = max(0.02, t1)
+        t_exit = min(0.98, t2)
+        if t_enter <= t_exit:
+            z_enter = p0[2] + t_enter * d[2]
+            z_exit = p0[2] + t_exit * d[2]
+            if min(z_enter, z_exit) <= h_top:
+                return True
+    return False
+
+
 class RealDetectorEngine:
     """Singleton wrapper around the user's real trained DEIM detector on GPU."""
 
@@ -100,6 +145,8 @@ class RealDetectorEngine:
         width: int = 640,
         height: int = 360,
         drone_span_m: float = 0.85,
+        obstacles: list | np.ndarray | None = None,
+        goals: list | np.ndarray | None = None,
     ) -> tuple[np.ndarray, dict[str, Any]]:
         """
         Render a clean onboard perspective camera image (BGR, 640x360) with sky/bay horizon
@@ -133,19 +180,21 @@ class RealDetectorEngine:
         x_c = float(np.dot(rel, right))
         y_c = float(np.dot(rel, up))
 
+        occluded = is_line_of_sight_occluded(own_pos, tgt_pos, obstacles=obstacles, goals=goals)
         gt_info: dict[str, Any] = {
             "in_front": z_c > 0.5,
             "dist": float(np.linalg.norm(rel)),
             "u": -1.0,
             "v": -1.0,
             "proj_px": 0.0,
+            "occluded": occluded,
             "fx": fx,
             "fy": fy,
             "cx": cx,
             "cy": cy,
         }
 
-        if z_c > 0.5:
+        if z_c > 0.5 and not occluded:
             u = cx + fx * (x_c / z_c)
             v = cy - fy * (y_c / z_c)
             gt_info["u"] = float(u)

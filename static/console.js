@@ -28,6 +28,7 @@ const control = {
   guides: false,
   trails: true,
   fpv: true,
+  live3dDet: false,
   loop: true,
   cinema: false,
   playing: false,
@@ -107,6 +108,7 @@ function syncUI() {
   $('flightHUD').inert = control.cinema;
   $('exitCinema').hidden = !control.cinema;
   $('pipDock').hidden = !control.fpv;
+  if ($('live3dDetWrap')) $('live3dDetWrap').hidden = !!pack;
   $('pkRightTitle').textContent = methods[control.opponent];
   buttonState('btnPK', control.split);
   buttonState('loopBtn', control.loop);
@@ -498,7 +500,30 @@ function drawMini(st, ep) {
   renderer.setScissorTest(false);
   first.rig.own.root.visible = true;
   first.rig.overlays.visible = true;
+  if (control.live3dDet && control.source === 'live') probeLive3dDet();
   drawFpvHud(st, ep, fpvCam);
+}
+let liveDetBusy = false,
+  liveDetLast = 0;
+function probeLive3dDet() {
+  const now = performance.now();
+  if (liveDetBusy || now - liveDetLast < 120) return;
+  liveDetBusy = true;
+  liveDetLast = now;
+  miniCanvas.toBlob(
+    async (blob) => {
+      try {
+        if (!blob) return;
+        const res = await fetch('./api/detect', { method: 'POST', body: blob });
+        if (res.ok) window._live3dDetResult = await res.json();
+      } catch {
+      } finally {
+        liveDetBusy = false;
+      }
+    },
+    'image/jpeg',
+    0.85
+  );
 }
 function advanceView(v, dt) {
   const st = sampleFlight(v.ep, control.time);
@@ -973,9 +998,14 @@ function bindControls() {
     ['showTrails', 'trails'],
     ['showGuides', 'guides'],
     ['showFpv', 'fpv'],
+    ['live3dDet', 'live3dDet'],
   ]) {
     $(id).onchange = () => {
       control[key] = $(id).checked;
+      if (key === 'live3dDet') {
+        window._live3dDetResult = null;
+        toast(control.live3dDet ? '已开启本机真 3D FPV 实时 DEIM 检测' : '已切回遮挡感知全链路检测', 1800);
+      }
       refreshFpv = true;
       syncUI();
     };

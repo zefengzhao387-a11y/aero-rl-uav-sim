@@ -12,6 +12,7 @@ from pathlib import Path
 import urllib.parse
 import webbrowser
 
+import cv2
 import numpy as np
 import torch
 
@@ -63,8 +64,10 @@ def _run_full_chain_perception_step(
     rng: np.random.Generator,
     noise_scale: float,
     fov_h_half_rad: float,
+    obstacles=None,
+    goals=None,
 ) -> tuple[dict, str]:
-    """Run user's real DEIM detector (10 Hz) + UWB range fusion + real Adaptive IMM 3D tracker."""
+    """Run user's real DEIM detector (10 Hz) + 3D tower occlusion + UWB range fusion + real Adaptive IMM 3D tracker."""
     det_eng = _get_detector()
     own_np = env.own_pos[0].cpu().numpy().astype(np.float64)
     tgt_np = env.tgt_pos[0].cpu().numpy().astype(np.float64)
@@ -77,9 +80,15 @@ def _run_full_chain_perception_step(
     # 10 Hz detector cadence (every 2 physics steps at 20 Hz)
     if step_idx % 2 == 0 or last_det is None:
         frame_bgr, gt = det_eng.render_onboard_frame(
-            own_np, tgt_np, yaw, pitch, roll, mount, fov_h_half_rad, fov_v
+            own_np, tgt_np, yaw, pitch, roll, mount, fov_h_half_rad, fov_v,
+            obstacles=obstacles, goals=goals,
         )
         det = det_eng.detect(frame_bgr)
+        det["occluded"] = bool(gt.get("occluded", False))
+        if det["occluded"]:
+            det["detected"] = False
+            det["bbox"] = None
+            det["conf"] = 0.0
         if det["detected"] and det["bbox"] is not None:
             x1, y1, x2, y2 = det["bbox"]
             u_c = 0.5 * (x1 + x2)
@@ -173,7 +182,8 @@ def run_interactive_sim(params: dict) -> dict:
 
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
             det, imm_mode = _run_full_chain_perception_step(
-                env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD
+                env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
+                obstacles=OBSTACLES_NP, goals=GOALS_NP,
             )
             last_det = det
             env._update_bayesian_belief()
@@ -284,7 +294,8 @@ def run_interactive_sim(params: dict) -> dict:
 
         obs, _, done, info = env.step(v_cmd)
         det, imm_mode = _run_full_chain_perception_step(
-            env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD
+            env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
+            obstacles=None, goals=[[0.0, 0.0, 12.0]],
         )
         last_det = det
         env._refresh_pip()
@@ -396,6 +407,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
             params = {k: v[0] for k, v in qs.items()}
             payload = run_interactive_sim(params)
             body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/detect":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b""
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR) if arr.size > 0 else None
+            if img is None:
+                self.send_response(400)
+                self.end_headers()
+                return
+            det = _get_detector().detect(img)
+            det["img_w"] = int(img.shape[1])
+            det["img_h"] = int(img.shape[0])
+            det["source"] = "live_3d_fpv"
+            body = json.dumps(det).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

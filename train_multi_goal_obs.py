@@ -33,11 +33,11 @@ GOALS_NP = np.array([
     [42.0, 12.0, 12.0],    # Tower C (Right)
 ], dtype=np.float32)
 
-# Lower foreground 3D Relay/Pylon Obstacles: [x, y, radius, height] (keeps middle skyline wide open!)
+# Sparse 3D Relay/Pylon Obstacles: [x, y, radius, height] (original positions!)
 OBSTACLES_NP = np.array([
-    [-26.0, -14.0, 3.0, 16.0],
-    [26.0, -14.0, 3.0, 16.0],
-    [0.0, -16.0, 2.6, 14.0],
+    [-22.0, -14.0, 3.2, 26.0],
+    [22.0, -14.0, 3.2, 26.0],
+    [0.0, 4.0, 2.8, 24.0],
 ], dtype=np.float32)
 
 

@@ -248,7 +248,7 @@ def run_interactive_sim(params: dict) -> dict:
                 _hold_on_sentry_pad(env, pad_pos)
                 # Keep panoramic overlook yaw aimed across entire 3-tower bay while parked, tilted down -14°
                 env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
-                env.cam_mount_up[0] = math.radians(-14.0)
+                env.cam_mount_up[0] = math.radians(-18.0)
             else:
                 env.cam_mount_up[0] = math.radians(15.0)
             det, imm_mode = _run_full_chain_perception_step(
@@ -419,7 +419,7 @@ def run_interactive_sim(params: dict) -> dict:
         if phase in ("SENTRY", "ASSESSING"):
             _hold_on_sentry_pad(env, pad_pos)
             env.own_yaw[0] = math.atan2(float(rel_bay_s[1].item()), float(rel_bay_s[0].item()))
-            env.cam_mount_up[0] = math.radians(-12.0)
+            env.cam_mount_up[0] = math.radians(-16.0)
         else:
             env.cam_mount_up[0] = math.radians(15.0)
         det, imm_mode = _run_full_chain_perception_step(

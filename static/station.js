@@ -799,13 +799,21 @@ function buildGoals(group, goals, lights, rotating) {
   b.flush();
 }
 
-function buildLaunchPad(group, pad, lights, rotating) {
+function buildLaunchPad(group, pad, lights, rotating, padYaw) {
   if (!pad) return;
   const b = new Parts(group),
     c = PORT;
-  const { x, y, z } = to3(pad);
-  const deckY = Math.max(0.4, y - 0.18);
-  // Concrete foundation + central equipment shaft + 4 steel truss legs (Drone-in-a-Box Sentry Tower)
+  const drone3 = to3(pad);
+  // Shift the launch deck 1.55m BEHIND the drone so the drone sits right at the FRONT EDGE
+  // of the elevated platform, giving the downward-tilted FPV camera a 100% unobstructed view!
+  const yaw = typeof padYaw === 'number' ? padYaw : Math.PI / 2;
+  const fwdX = Math.cos(yaw),
+    fwdZ = -Math.sin(yaw);
+  const x = drone3.x - fwdX * 1.55,
+    y = drone3.y,
+    z = drone3.z - fwdZ * 1.55;
+  const deckY = Math.max(0.4, y - 0.24);
+  // Concrete foundation + central equipment shaft + 4 steel truss legs
   b.shade(x, z, 9, 9);
   b.pole(x, 0.25, z, 2.8, 0.5, c.iron);
   b.pole(x, deckY * 0.5, z, 0.65, deckY, c.shadow);
@@ -814,16 +822,16 @@ function buildLaunchPad(group, pad, lights, rotating) {
       const lx = x + sx * 1.75,
         lz = z + sz * 1.75;
       b.beam([x + sx * 2.25, 0.3, z + sz * 2.25], [lx, deckY - 0.15, lz], 0.13, c.steel);
-      b.pole(lx, deckY + 0.22, lz, 0.08, 0.44, c.zinc);
-      lights.push(glow(group, lx, deckY + 0.48, lz, 0x4ef6e8, 0.95, 0.78));
+      b.pole(lx, deckY - 0.04, lz, 0.08, 0.16, c.zinc);
+      lights.push(glow(group, lx, deckY + 0.08, lz, 0x4ef6e8, 0.75, 0.68));
     }
   }
-  // Elevated octagonal/circular sentry launch deck + charging dock ring
-  b.pole(x, deckY - 0.14, z, 2.75, 0.28, c.iron);
-  b.pole(x, deckY, z, 2.48, 0.08, c.steel);
-  // Side-mounted 360-deg low-power sentry EO/Radar mast (scans while drone rests at 0 RPM!)
-  const mx = x + 2.35,
-    mz = z - 0.85;
+  // Elevated launch deck
+  b.pole(x, deckY - 0.14, z, 2.55, 0.28, c.iron);
+  b.pole(x, deckY, z, 2.35, 0.08, c.steel);
+  // Place 360-deg sentry EO/Radar mast on the REAR edge (behind the drone -> never enters FPV!)
+  const mx = x - fwdX * 2.05,
+    mz = z - fwdZ * 2.05;
   b.pole(mx, deckY + 0.85, mz, 0.09, 1.7, c.zinc);
   b.ball(mx, deckY + 1.82, mz, 0.24, c.ivory);
   const scanner = new THREE.Group();
@@ -835,10 +843,10 @@ function buildLaunchPad(group, pad, lights, rotating) {
   sp.flush();
   if (rotating) rotating.push({ object: scanner, axis: 'y', rate: 2.2, phase: 0.7 });
   lights.push(glow(group, mx, deckY + 2.28, mz, 0x52f7e2, 0.65, 0.75));
-  // Glowing cyan/amber charging & launch rings on deck top
+  // Glowing cyan/amber launch markings centered on deck
   const ring = mesh(
     group,
-    new THREE.RingGeometry(1.82, 2.08, 48),
+    new THREE.RingGeometry(1.75, 1.98, 48),
     unlit(0x52f7e2, { side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
     x,
     deckY + 0.055,
@@ -848,11 +856,11 @@ function buildLaunchPad(group, pad, lights, rotating) {
   ring.rotation.x = -Math.PI / 2;
   const inner = mesh(
     group,
-    new THREE.RingGeometry(0.58, 0.72, 32),
+    new THREE.RingGeometry(0.45, 0.58, 32),
     unlit(0xffbe42, { side: THREE.DoubleSide, transparent: true, opacity: 0.8 }),
-    x,
+    drone3.x,
     deckY + 0.058,
-    z,
+    drone3.z,
     false
   );
   inner.rotation.x = -Math.PI / 2;
@@ -880,7 +888,7 @@ async function createStation(scene, sky) {
       layouts.set(key, group);
       buildGoals(group, data.goals, steady, moving);
       if (data.obstacles?.length) buildObstacles(group, data.obstacles, beacons);
-      if (data.launch_pad) buildLaunchPad(group, data.launch_pad, steady, moving);
+      if (data.launch_pad) buildLaunchPad(group, data.launch_pad, steady, moving, data.frames?.[0]?.yaw);
     }
     current = layouts.get(key);
     current.visible = true;

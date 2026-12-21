@@ -171,17 +171,20 @@ def run_interactive_sim(params: dict) -> dict:
         obs = env.reset(seed=seed)
         ang = (seed * 1.17) % (2 * math.pi)
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
-        # Park interceptor on a commanding diagonal panoramic sentry tower (above all 24-26m towers -> zero occlusion!)
+        # Park interceptor on a high diagonal panoramic sentry tower ([±36, -48, 34m]) with 104°x64° wide-angle overlook!
+        env.fov_v_half[0] = math.radians(32.0)
         pad_pos = env.own_pos[0].clone()
-        pad_pos[0] = -32.0 if (seed % 2 == 0) else 32.0
-        pad_pos[1] = -30.0
-        pad_pos[2] = 29.5
+        pad_pos[0] = -36.0 if (seed % 2 == 0) else 36.0
+        pad_pos[1] = -48.0
+        pad_pos[2] = 34.0
         env.own_pos[0] = pad_pos
-        rel0 = env.tgt_pos[0] - env.own_pos[0]
-        env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))
-        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 16.0
-        env.est_pos[0, 1] = env.est_pos[0, 1] + 16.0
-        env.feint_switch_step[0] = env.feint_switch_step[0] + 22
+        # Aim panoramic camera diagonally across the center of the 3-tower bay so ALL 3 towers + intruder are in view!
+        bay_center = torch.tensor([0.0, 26.0, 14.0])
+        rel_bay = bay_center - env.own_pos[0]
+        env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
+        env.tgt_pos[0, 1] = env.tgt_pos[0, 1] + 10.0
+        env.est_pos[0, 1] = env.est_pos[0, 1] + 10.0
+        env.feint_switch_step[0] = env.feint_switch_step[0] + 20
         env._refresh_pip()
         obs = env._build_obs()
 
@@ -244,6 +247,11 @@ def run_interactive_sim(params: dict) -> dict:
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
             if phase in ("SENTRY", "ASSESSING"):
                 _hold_on_sentry_pad(env, pad_pos)
+                # Keep panoramic overlook yaw aimed across entire 3-tower bay while parked
+                env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
+                env.cam_mount_up[0] = math.radians(-6.0)
+            else:
+                env.cam_mount_up[0] = math.radians(15.0)
             det, imm_mode = _run_full_chain_perception_step(
                 env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
                 obstacles=OBSTACLES_NP, goals=GOALS_NP,
@@ -299,6 +307,7 @@ def run_interactive_sim(params: dict) -> dict:
                 "imm_mode": imm_mode,
                 "phase": phase,
                 "threat": round(threat_score, 2),
+                "cam_tilt": round(math.degrees(float(env.cam_mount_up[0].item())), 1),
             })
             if info["collided"][0]:
                 outcome = "collided"
@@ -327,8 +336,8 @@ def run_interactive_sim(params: dict) -> dict:
             "feint_switch_step": int(env.feint_switch_step[0].item()),
             "obstacles": OBSTACLES_NP.tolist(),
             "fov_v_deg": round(math.degrees(float(env.fov_v_half[0].item())), 1),
-            "fov_h_deg": 40.0,
-            "cam_mount_up_deg": round(math.degrees(float(env.cam_mount_up[0].item())), 1),
+            "fov_h_deg": 52.0,
+            "cam_mount_up_deg": 15.0,
             "wind_vec": _vec3(env.wind_vec),
             "dt": env.DT,
             "frames": frames,
@@ -340,18 +349,19 @@ def run_interactive_sim(params: dict) -> dict:
     ang = (seed * 0.93) % (2 * math.pi)
     env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
     env.noise_scale[0] = noise_scale
+    env.fov_v_half[0] = math.radians(32.0)
     pad_pos = env.own_pos[0].clone()
-    pad_pos[2] = 16.0 if scenario == "low_to_high" else 24.0
+    pad_pos[2] = 24.0 if scenario == "low_to_high" else 30.0
     env.own_pos[0] = pad_pos
     if scenario == "high_to_low":
         env.tgt_pos[0, 2] = max(21.0, float(env.tgt_pos[0, 2].item()))
         env.est_pos[0, 2] = env.tgt_pos[0, 2]
-    # Pull intruder 16m further along incoming radial direction for sentry-detect-scramble window
+    # Pull intruder 14m further along incoming radial direction for sentry-detect-scramble window
     t_dir = env.tgt_pos[0, :2] / (torch.norm(env.tgt_pos[0, :2]) + 1e-6)
-    env.tgt_pos[0, :2] = env.tgt_pos[0, :2] + t_dir * 16.0
-    env.est_pos[0, :2] = env.est_pos[0, :2] + t_dir * 16.0
-    rel0 = env.tgt_pos[0] - env.own_pos[0]
-    env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))
+    env.tgt_pos[0, :2] = env.tgt_pos[0, :2] + t_dir * 14.0
+    env.est_pos[0, :2] = env.est_pos[0, :2] + t_dir * 14.0
+    rel_bay_s = torch.tensor([0.0, 0.0, 12.0]) - env.own_pos[0]
+    env.own_yaw[0] = math.atan2(float(rel_bay_s[1].item()), float(rel_bay_s[0].item()))
     env._refresh_pip()
     obs = env._build_obs()
 
@@ -409,6 +419,10 @@ def run_interactive_sim(params: dict) -> dict:
         obs, _, done, info = env.step(v_cmd)
         if phase in ("SENTRY", "ASSESSING"):
             _hold_on_sentry_pad(env, pad_pos)
+            env.own_yaw[0] = math.atan2(float(rel_bay_s[1].item()), float(rel_bay_s[0].item()))
+            env.cam_mount_up[0] = math.radians(-5.0)
+        else:
+            env.cam_mount_up[0] = math.radians(15.0)
         det, imm_mode = _run_full_chain_perception_step(
             env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
             obstacles=None, goals=[[0.0, 0.0, 12.0]],
@@ -463,6 +477,7 @@ def run_interactive_sim(params: dict) -> dict:
             "imm_mode": imm_mode,
             "phase": phase,
             "threat": round(threat_score, 2),
+            "cam_tilt": round(math.degrees(float(env.cam_mount_up[0].item())), 1),
         })
         if info["captured"][0]:
             outcome = "captured"
@@ -488,8 +503,8 @@ def run_interactive_sim(params: dict) -> dict:
         "feint_switch_step": -1,
         "obstacles": [],
         "fov_v_deg": round(math.degrees(float(env.fov_v_half[0].item())), 1),
-        "fov_h_deg": 40.0,
-        "cam_mount_up_deg": round(math.degrees(float(env.cam_mount_up[0].item())), 1),
+        "fov_h_deg": 52.0,
+        "cam_mount_up_deg": 15.0,
         "wind_vec": _vec3(env.wind_vec),
         "dt": env.DT,
         "frames": frames,

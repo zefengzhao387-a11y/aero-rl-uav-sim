@@ -28,7 +28,7 @@ class DomainRandomizedInterceptEnv:
     STEREO_DISP_STD_PX = 0.65
     STEREO_ANG_STD_RAD = 0.0035
     YAW_RATE_MAX = math.radians(160.0)
-    FOV_H_HALF_RAD = math.radians(40.0)
+    FOV_H_HALF_RAD = math.radians(52.0)
     TAU_ATT = 0.11
 
     def __init__(self, num_envs: int, device: torch.device, regime: str = "domain_rand"):

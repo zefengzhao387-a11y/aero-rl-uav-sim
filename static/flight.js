@@ -26,7 +26,8 @@ function sampleFlight(ep, time) {
   const inFov = f0.in_fov;
   const belief = f0.belief.map((v, i) => lerp(v, f1.belief[i], a));
   const targetVelocity = pos('tgt_vel');
-  const camMat = physBasisMatrix(yaw, pitch * RAD, roll * RAD, (ep.cam_mount_up_deg ?? 15) * RAD);
+  const mountDeg = f0.cam_tilt !== undefined ? lerp(f0.cam_tilt, f1.cam_tilt ?? f0.cam_tilt, a) : (ep.cam_mount_up_deg ?? 15);
+  const camMat = physBasisMatrix(yaw, pitch * RAD, roll * RAD, mountDeg * RAD);
   return {
     own3,
     tgt3,

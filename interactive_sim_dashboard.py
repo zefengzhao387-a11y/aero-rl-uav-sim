@@ -173,9 +173,9 @@ def run_interactive_sim(params: dict) -> dict:
         env.wind_vec[0] = torch.tensor([wind_mps * math.cos(ang), wind_mps * math.sin(ang), 0.0])
         # Park interceptor on a commanding diagonal panoramic sentry tower (above all 24-26m towers -> zero occlusion!)
         pad_pos = env.own_pos[0].clone()
-        pad_pos[0] = -26.0 if (seed % 2 == 0) else 26.0
-        pad_pos[1] = -32.0
-        pad_pos[2] = 27.0
+        pad_pos[0] = -32.0 if (seed % 2 == 0) else 32.0
+        pad_pos[1] = -30.0
+        pad_pos[2] = 29.5
         env.own_pos[0] = pad_pos
         rel0 = env.tgt_pos[0] - env.own_pos[0]
         env.own_yaw[0] = math.atan2(float(rel0[1].item()), float(rel0[0].item()))

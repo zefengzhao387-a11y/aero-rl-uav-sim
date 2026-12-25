@@ -56,24 +56,74 @@ def _get_detector():
     return DET_ENGINE
 
 
+def _build_universal_22d_obs(env) -> torch.Tensor:
+    """Map-agnostic 22-D local relative observation for the universal 56 KB Residual RL actor."""
+    est_rel = env.est_pos - env.own_pos
+    est_hd = torch.hypot(est_rel[:, 0], est_rel[:, 1]) + 1e-8
+    est_az = torch.atan2(est_rel[:, 1], est_rel[:, 0])
+    est_az_err = torch.atan2(torch.sin(est_az - env.own_yaw), torch.cos(est_az - env.own_yaw))
+    est_el_err = torch.atan2(est_rel[:, 2], est_hd) - (env.cam_mount_up - env.own_pitch)
+
+    vmax = env.v_max.unsqueeze(-1)
+    rel_est_loc = env.to_local_frame(est_rel) / 110.0
+    rel_vel_loc = env.to_local_frame(env.est_vel - env.own_vel) / vmax
+    pip_vec_loc = env.to_local_frame(env.pip_point - env.own_pos) / 110.0
+    base_v_loc = env.to_local_frame(env.pip_base_vel) / vmax
+    own_v_loc = env.to_local_frame(env.own_vel) / vmax
+
+    scalars = torch.stack([
+        torch.clamp(env.est_sigma / 5.0, 0.0, 2.0),
+        torch.clamp((env.pip_t_arr - env.pip_t_eq) / 8.0, -1.5, 1.5),
+        env.own_pitch / 0.8,
+        env.own_roll / 0.8,
+        torch.clamp(est_el_err / env.fov_v_half, -2.5, 2.5),
+        torch.clamp(est_az_err / env.FOV_H_HALF_RAD, -2.5, 2.5),
+        torch.clamp(env.blind_steps.float() / 10.0, 0.0, 2.0),
+    ], dim=-1)
+    return torch.cat([rel_est_loc, rel_vel_loc, pip_vec_loc, base_v_loc, own_v_loc, scalars], dim=-1)
+
+
+def _bearing_only_pursuit_vel(
+    ray_w: np.ndarray, prev_ray_w: np.ndarray | None, dt: float, v_max: float
+) -> np.ndarray:
+    """
+    100% Passive Bearing-Only Visual Guidance (ZERO depth required):
+    Pure line-of-sight pursuit + angular LOS-rate lead (passive ProNav).
+    """
+    r = np.asarray(ray_w, dtype=np.float64)
+    r /= max(np.linalg.norm(r), 1e-8)
+    v_des = r * v_max
+    if prev_ray_w is not None:
+        pr = np.asarray(prev_ray_w, dtype=np.float64)
+        pr /= max(np.linalg.norm(pr), 1e-8)
+        los_rate = (r - pr) / max(dt, 1e-3)
+        # Tangential lead proportional to angular rate (capped to avoid noise spikes)
+        lead = np.clip(2.4 * los_rate * v_max, -0.55 * v_max, 0.55 * v_max)
+        v_des = v_des + lead
+    spd = float(np.linalg.norm(v_des))
+    if spd > v_max:
+        v_des *= v_max / spd
+    return v_des.astype(np.float32)
+
+
 def _run_full_chain_perception_step(
     env,
     tracker: AdaptiveIMM3DTracker,
     step_idx: int,
-    last_det: dict,
+    last_det: dict | None,
     rng: np.random.Generator,
     noise_scale: float,
     fov_h_half_rad: float,
+    stereo_locked: bool,
     obstacles=None,
     goals=None,
-) -> tuple[dict, str]:
+) -> tuple[dict, str, bool, np.ndarray | None]:
     """
-    100% Pure Passive Onboard Stereo Vision (ZERO UWB, ZERO LiDAR, ZERO target tags):
+    100% Honest Pure Passive Onboard Stereo Vision (ZERO UWB, ZERO LiDAR, ZERO ground-truth init):
     - Real DEIM-HardMined GPU detector (10 Hz) with 3D tower occlusion -> exact 2D bbox & 3D bearing ray.
-    - Real stereo disparity physics: d = (f*B)/r + N(0, noise_scale * sigma_d), f*B = 900 * 0.26 = 234 px*m.
-    - Inverse-variance Bearing-to-Stereo range fusion: far range (>45m) relies on bearing + smoothed stereo
-      depth ('BEARING'), close range (<=45m) locks sub-meter 3D stereo triangulation ('STEREO').
-    - Real Adaptive IMM 3D state estimator & trajectory predictor.
+    - Real stereo disparity: d = (f*B)/r + N(0, noise_scale * 0.5 px), f*B = 900 * 0.26 = 234 px*m.
+    - Before stereo disparity >= 4.8 px (r > ~48 m): BEARING-ONLY mode (NO 3D est_pos, NO 3D PIP!).
+    - Once stereo disparity >= 4.8 px (r <= ~48 m): genuine stereo 3D triangulation initializes IMM!
     """
     det_eng = _get_detector()
     own_np = env.own_pos[0].cpu().numpy().astype(np.float64)
@@ -84,10 +134,10 @@ def _run_full_chain_perception_step(
     mount = float(env.cam_mount_up[0].item())
     fov_v = float(env.fov_v_half[0].item())
 
-    STEREO_FB = 900.0 * 0.26  # 234.0 px*m (e.g. 900px focal length, 26cm onboard stereo baseline)
-    STEREO_DISP_STD = 0.50    # 0.50 px disparity noise
+    STEREO_FB = 900.0 * 0.26  # 234.0 px*m
+    STEREO_DISP_STD = 0.50    # 0.50 px
+    MIN_STEREO_DISP_PX = 4.8  # ~48.7m real stereo lock threshold (sigma_z <= ~5m)
 
-    # 10 Hz detector cadence (every 2 physics steps at 20 Hz)
     if step_idx % 2 == 0 or last_det is None:
         frame_bgr, gt = det_eng.render_onboard_frame(
             own_np, tgt_np, yaw, pitch, roll, mount, fov_h_half_rad, fov_v,
@@ -102,7 +152,7 @@ def _run_full_chain_perception_step(
 
         true_r = float(np.linalg.norm(tgt_np - own_np))
         sigma_stereo = float(noise_scale * (true_r * true_r / STEREO_FB) * STEREO_DISP_STD)
-        det["range_mode"] = "BEARING" if sigma_stereo > 8.0 else "STEREO"
+        ray_w = None
 
         if det["detected"] and det["bbox"] is not None:
             x1, y1, x2, y2 = det["bbox"]
@@ -117,34 +167,52 @@ def _run_full_chain_perception_step(
             ray_w = ray_c[2] * fwd + ray_c[0] * right + ray_c[1] * up
             ray_w /= max(np.linalg.norm(ray_w), 1e-8)
 
-            # Real stereo disparity measurement (no UWB, no LiDAR!)
             d_true = STEREO_FB / max(true_r, 1.0)
             d_meas = d_true + float(rng.normal(0.0, noise_scale * STEREO_DISP_STD))
-            r_pred = max(2.0, float(np.linalg.norm(tracker.est_pos - own_np)))
-            if d_meas > 0.35:
-                r_stereo = float(np.clip(STEREO_FB / d_meas, 1.5, 220.0))
-                # Inverse-variance weight: suppress noisy far-range stereo depth, lock tight below 45m (STEREO)
-                w_r = float(np.clip(1.0 / (1.0 + (sigma_stereo / 3.5) ** 2), 0.05, 0.88))
-                r_fused = (1.0 - w_r) * r_pred + w_r * r_stereo
-            else:
-                r_fused = r_pred
 
-            z_meas = own_np + ray_w * r_fused
-            est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, z_meas)
-            env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
-            env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-            env.est_sigma[0] = float(min(35.0, sigma_stereo))
+            if d_meas >= MIN_STEREO_DISP_PX:
+                r_stereo = float(np.clip(STEREO_FB / d_meas, 1.5, 65.0))
+                z_meas = own_np + ray_w * r_stereo
+                if not stereo_locked:
+                    tracker.reset(z_meas, np.zeros(3, dtype=np.float64))
+                    stereo_locked = True
+                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, z_meas)
+                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+                env.est_sigma[0] = float(min(12.0, sigma_stereo))
+            elif stereo_locked:
+                # Already had stereo lock, temporarily beyond threshold -> coast IMM
+                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
+                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+                env.est_sigma[0] = min(20.0, float(env.est_sigma[0].item()) + 0.65)
+            else:
+                # Pure BEARING-ONLY phase: NO 3D position yet!
+                imm_mode = "BEARING"
+                env.est_sigma[0] = float(min(35.0, sigma_stereo))
         else:
+            if stereo_locked:
+                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
+                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+                env.est_sigma[0] = min(20.0, float(env.est_sigma[0].item()) + 0.65)
+            else:
+                imm_mode = "SEARCH"
+                env.est_sigma[0] = 35.0
+
+        det["stereo_valid"] = bool(stereo_locked)
+        det["range_mode"] = "STEREO" if stereo_locked else "BEARING"
+        det["bearing_ray"] = [round(float(v), 4) for v in ray_w] if ray_w is not None else None
+        return det, imm_mode, stereo_locked, ray_w
+    else:
+        if stereo_locked:
             est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
             env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
             env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-            env.est_sigma[0] = min(35.0, float(env.est_sigma[0].item()) + 0.65)
-        return det, imm_mode
-    else:
-        est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
-        env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
-        env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-        return last_det, imm_mode
+        else:
+            imm_mode = "BEARING" if (last_det and last_det.get("detected")) else "SEARCH"
+        prev_ray = np.array(last_det["bearing_ray"], dtype=np.float64) if (last_det and last_det.get("bearing_ray")) else None
+        return last_det, imm_mode, stereo_locked, prev_ray
 
 
 def _assess_attack_intent(est_pos: np.ndarray, est_vel: np.ndarray, goals) -> float:
@@ -211,13 +279,15 @@ def run_interactive_sim(params: dict) -> dict:
         env._refresh_pip()
         obs = env._build_obs()
 
+        # Zero ground-truth init: tracker starts uninitialized until real stereo disparity locks (<= 48m)!
         tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
-        tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
+        stereo_locked = False
+        last_ray = None
+        prev_ray = None
         rng = np.random.default_rng(seed + 1000)
         last_det = None
         phase = "SENTRY"
         det_streak = 0
-        threat_streak = 0
         scramble_step = -1
         frames = []
         fov_c, det_c, steps_c = 0, 0, 0
@@ -228,14 +298,38 @@ def run_interactive_sim(params: dict) -> dict:
                 v_cmd = torch.zeros((1, 3), dtype=torch.float32)
                 use_cbf = False
             elif phase == "SCRAMBLE":
-                # Auto-takeoff climb off the elevated sentry pad while accelerating smoothly toward PIP
-                to_pip = env.pip_point - env.own_pos
-                to_pip_xy = to_pip.clone()
-                to_pip_xy[:, 2] = 0.0
-                dir_xy = to_pip_xy / (torch.norm(to_pip_xy, dim=-1, keepdim=True) + 1e-6)
-                v_cmd = dir_xy * 11.0
-                v_cmd[:, 2] = 6.5
+                # Auto-takeoff strictly along DEIM bearing ray (ZERO ground-truth PIP before stereo lock!)
+                ray_use = last_ray if last_ray is not None else np.array([math.cos(float(env.own_yaw[0])), math.sin(float(env.own_yaw[0])), 0.0])
+                dir_xy = ray_use[:2] / max(math.hypot(ray_use[0], ray_use[1]), 1e-6)
+                v_cmd = torch.tensor([[float(dir_xy[0] * 14.0), float(dir_xy[1] * 14.0), 5.0]], dtype=torch.float32)
                 use_cbf = True
+            elif not stereo_locked:
+                # Far-range pure passive BEARING-ONLY guidance (no 3D depth yet!)
+                ray_use = last_ray if last_ray is not None else np.array([math.cos(float(env.own_yaw[0])), math.sin(float(env.own_yaw[0])), 0.0])
+                if method == "PIP" or method == "APN":
+                    v_b = _bearing_only_pursuit_vel(ray_use, prev_ray if method == "APN" else None, env.DT * 2, float(env.v_max[0].item()))
+                    v_cmd = torch.tensor(v_b, dtype=torch.float32).unsqueeze(0)
+                    use_cbf = False
+                else:
+                    v_b = _bearing_only_pursuit_vel(ray_use, prev_ray, env.DT * 2, float(env.v_max[0].item()))
+                    v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
+                        v_b,
+                        env.own_pos[0].cpu().numpy(),
+                        env.own_vel[0].cpu().numpy(),
+                        env.own_pos[0].cpu().numpy() + ray_use * 60.0,
+                        float(env.own_yaw[0].item()),
+                        float(env.cam_mount_up[0].item()),
+                        float(env.fov_v_half[0].item()),
+                        float(env.tau_vel[0].item()),
+                        float(env.v_max[0].item()),
+                        last_det,
+                        wind_vec=None,
+                        a_max=float(env.a_max[0].item()),
+                    )
+                    v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
+                    if last_det is not None and last_det.get("detected"):
+                        env.own_yaw[0] = env.own_yaw[0] + yaw_rate_ibvs * env.DT * 0.45
+                    use_cbf = True
             elif method == "PIP":
                 v_cmd, use_cbf = env.naive_single_goal_pip_vel(), False
             elif method == "APN":
@@ -243,8 +337,10 @@ def run_interactive_sim(params: dict) -> dict:
                 los = rel / (torch.norm(rel, dim=-1, keepdim=True) + 1e-6)
                 v_cmd, use_cbf = los * env.v_max.unsqueeze(-1), False
             else:
-                if BANK.mgo_actor is not None:
-                    raw = BANK.mgo_actor(obs)
+                # Universal, map-agnostic 56 KB Residual RL (ZERO fixed-map overfitting!)
+                obs_22 = _build_universal_22d_obs(env)
+                if BANK.gen_actor is not None:
+                    raw = BANK.gen_actor(obs_22)
                     v_cmd = env.pip_base_vel + 0.85 * env.v_max.unsqueeze(-1) * env.from_local_frame(torch.tanh(raw))
                 else:
                     v_cmd = env.pip_base_vel
@@ -259,7 +355,7 @@ def run_interactive_sim(params: dict) -> dict:
                     float(env.tau_vel[0].item()),
                     float(env.v_max[0].item()),
                     last_det,
-                    wind_vec=env.wind_vec[0].cpu().numpy(),
+                    wind_vec=None,
                     a_max=float(env.a_max[0].item()),
                 )
                 v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
@@ -270,37 +366,42 @@ def run_interactive_sim(params: dict) -> dict:
             obs, _, done, info = env.step(v_cmd, use_cbf=use_cbf)
             if phase in ("SENTRY", "ASSESSING"):
                 _hold_on_sentry_pad(env, pad_pos)
-                # Keep panoramic overlook yaw aimed across entire 3-tower bay while parked, tilted down -14°
                 env.own_yaw[0] = math.atan2(float(rel_bay[1].item()), float(rel_bay[0].item()))
                 env.cam_mount_up[0] = math.radians(-18.0)
             else:
                 env.cam_mount_up[0] = math.radians(15.0)
-            det, imm_mode = _run_full_chain_perception_step(
+            det, imm_mode, stereo_locked, new_ray = _run_full_chain_perception_step(
                 env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
-                obstacles=OBSTACLES_NP, goals=GOALS_NP,
+                stereo_locked=stereo_locked, obstacles=OBSTACLES_NP, goals=GOALS_NP,
             )
+            if new_ray is not None:
+                if step_i % 2 == 0 and last_ray is not None:
+                    prev_ray = last_ray
+                last_ray = new_ray
+                if not stereo_locked:
+                    # Keep env.est_pos purely along measured DEIM bearing ray so yaw never peeks at ground truth
+                    env.est_pos[0] = env.own_pos[0] + torch.tensor(new_ray * 80.0, dtype=torch.float32)
             last_det = det
-            env._update_bayesian_belief()
-            env._refresh_pip()
+            if stereo_locked:
+                env._update_bayesian_belief()
+                env._refresh_pip()
+            else:
+                env.belief[0] = 1.0 / 3.0
             obs = env._build_obs()
 
-            # STRICT Detection-Driven Threat & Auto-Scramble State Machine (NO blind timed takeoff!)
+            # 100% Passive DEIM Detection Trigger (NO ground-truth velocity peeking!)
             if det["detected"]:
                 det_streak += 1
-            threat_score = (
-                _assess_attack_intent(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), GOALS_NP)
-                if det_streak >= 2
-                else 0.0
+            threat_score = min(1.0, det_streak / 10.0) if not stereo_locked else _assess_attack_intent(
+                env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), GOALS_NP
             )
             if phase in ("SENTRY", "ASSESSING"):
                 if det_streak >= 2:
                     phase = "ASSESSING"
-                if det_streak >= 4 and threat_score >= 0.45:
-                    threat_streak += 1
-                if threat_streak >= 14:
+                if det_streak >= 10:
                     phase = "SCRAMBLE"
                     scramble_step = step_i
-            elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:
+            elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 10:
                 phase = "INTERCEPT"
 
             in_f = bool(info["in_fov"][0].item())
@@ -389,12 +490,13 @@ def run_interactive_sim(params: dict) -> dict:
     obs = env._build_obs()
 
     tracker = AdaptiveIMM3DTracker(dt=env.DT, obs_sigma=0.65 * noise_scale)
-    tracker.reset(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy())
+    stereo_locked = False
+    last_ray = None
+    prev_ray = None
     rng = np.random.default_rng(seed + 2000)
     last_det = None
     phase = "SENTRY"
     det_streak = 0
-    threat_streak = 0
     scramble_step = -1
     frames = []
     fov_c, det_c, steps_c = 0, 0, 0
@@ -405,12 +507,33 @@ def run_interactive_sim(params: dict) -> dict:
         if phase in ("SENTRY", "ASSESSING"):
             v_cmd = torch.zeros((1, 3), dtype=torch.float32)
         elif phase == "SCRAMBLE":
-            to_pip = env.pip_point - env.own_pos
-            to_pip_xy = to_pip.clone()
-            to_pip_xy[:, 2] = 0.0
-            dir_xy = to_pip_xy / (torch.norm(to_pip_xy, dim=-1, keepdim=True) + 1e-6)
-            v_cmd = dir_xy * 11.0
-            v_cmd[:, 2] = 6.0 if scenario == "low_to_high" else 3.5
+            ray_use = last_ray if last_ray is not None else np.array([math.cos(float(env.own_yaw[0])), math.sin(float(env.own_yaw[0])), 0.0])
+            dir_xy = ray_use[:2] / max(math.hypot(ray_use[0], ray_use[1]), 1e-6)
+            v_cmd = torch.tensor([[float(dir_xy[0] * 14.0), float(dir_xy[1] * 14.0), 4.5]], dtype=torch.float32)
+        elif not stereo_locked:
+            ray_use = last_ray if last_ray is not None else np.array([math.cos(float(env.own_yaw[0])), math.sin(float(env.own_yaw[0])), 0.0])
+            if method == "PIP" or method == "APN":
+                v_b = _bearing_only_pursuit_vel(ray_use, prev_ray if method == "APN" else None, env.DT * 2, float(env.v_max[0].item()))
+                v_cmd = torch.tensor(v_b, dtype=torch.float32).unsqueeze(0)
+            else:
+                v_b = _bearing_only_pursuit_vel(ray_use, prev_ray, env.DT * 2, float(env.v_max[0].item()))
+                v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
+                    v_b,
+                    env.own_pos[0].cpu().numpy(),
+                    env.own_vel[0].cpu().numpy(),
+                    env.own_pos[0].cpu().numpy() + ray_use * 60.0,
+                    float(env.own_yaw[0].item()),
+                    float(env.cam_mount_up[0].item()),
+                    float(env.fov_v_half[0].item()),
+                    float(env.tau_vel[0].item()),
+                    float(env.v_max[0].item()),
+                    last_det,
+                    wind_vec=None,
+                    a_max=float(env.a_max[0].item()),
+                )
+                v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
+                if last_det is not None and last_det.get("detected"):
+                    env.own_yaw[0] = env.own_yaw[0] + yaw_rate_ibvs * env.DT * 0.45
         elif method == "APN":
             v_cmd = env.baseline_pn_velocity()
         elif method == "PIP":
@@ -432,7 +555,7 @@ def run_interactive_sim(params: dict) -> dict:
                 float(env.tau_vel[0].item()),
                 float(env.v_max[0].item()),
                 last_det,
-                wind_vec=env.wind_vec[0].cpu().numpy(),
+                wind_vec=None,
                 a_max=float(env.a_max[0].item()),
             )
             v_cmd = torch.tensor(v_safe_np, dtype=torch.float32).unsqueeze(0)
@@ -446,31 +569,33 @@ def run_interactive_sim(params: dict) -> dict:
             env.cam_mount_up[0] = math.radians(-16.0)
         else:
             env.cam_mount_up[0] = math.radians(15.0)
-        det, imm_mode = _run_full_chain_perception_step(
+        det, imm_mode, stereo_locked, new_ray = _run_full_chain_perception_step(
             env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
-            obstacles=None, goals=[[0.0, 0.0, 12.0]],
+            stereo_locked=stereo_locked, obstacles=None, goals=[[0.0, 0.0, 12.0]],
         )
+        if new_ray is not None:
+            if step_i % 2 == 0 and last_ray is not None:
+                prev_ray = last_ray
+            last_ray = new_ray
+            if not stereo_locked:
+                env.est_pos[0] = env.own_pos[0] + torch.tensor(new_ray * 80.0, dtype=torch.float32)
         last_det = det
-        env._refresh_pip()
+        if stereo_locked:
+            env._refresh_pip()
         obs = env._build_obs()
 
-        # STRICT Detection-Driven Threat & Auto-Scramble State Machine (NO blind timed takeoff!)
         if det["detected"]:
             det_streak += 1
-        threat_score = (
-            _assess_attack_intent(env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), [[0.0, 0.0, 12.0]])
-            if det_streak >= 2
-            else 0.0
+        threat_score = min(1.0, det_streak / 10.0) if not stereo_locked else _assess_attack_intent(
+            env.est_pos[0].cpu().numpy(), env.est_vel[0].cpu().numpy(), [[0.0, 0.0, 12.0]]
         )
         if phase in ("SENTRY", "ASSESSING"):
             if det_streak >= 2:
                 phase = "ASSESSING"
-            if det_streak >= 4 and threat_score >= 0.45:
-                threat_streak += 1
-            if threat_streak >= 14:
+            if det_streak >= 10:
                 phase = "SCRAMBLE"
                 scramble_step = step_i
-        elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 12:
+        elif phase == "SCRAMBLE" and (step_i - scramble_step) >= 10:
             phase = "INTERCEPT"
 
         in_f = bool(info["in_fov"][0].item())

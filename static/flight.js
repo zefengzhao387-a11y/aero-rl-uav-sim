@@ -45,6 +45,8 @@ function sampleFlight(ep, time) {
     tEq: num('t_eq'),
     belief,
     det: f0.det || null,
+    stereoValid: f0.det ? f0.det.stereo_valid !== false : true,
+    bearingRay: f0.det ? f0.det.bearing_ray || null : null,
     immMode: f0.imm_mode || '',
     phase: f0.phase || '',
     threat: f0.threat || 0,
@@ -132,6 +134,7 @@ function createGuideLayer(parent) {
   );
   const pipRing = mesh(root, new THREE.TorusGeometry(0.46, 0.026, 6, 36), unlit(cyan), 0, 0, 0, false);
   const lead = lineBuffer(root, 0x9bcddd, 0.72, 2, true);
+  const bearingRay = lineBuffer(root, 0x52f7e2, 0.78, 2, false);
   const shadows = [cyan, red].map((hex) => {
     const drop = lineBuffer(root, hex, 0.46, 2, true);
     const ring = mesh(
@@ -157,14 +160,28 @@ function createGuideLayer(parent) {
     );
     coneFill.color.copy(linear(st.inFov ? cyan : red));
     coneEdges.color.copy(coneFill.color);
-    pip.position.copy(st.pip3);
-    pip.rotation.y = t * 1.45;
-    pipRing.position.copy(st.pip3);
-    pipRing.rotation.x = Math.sin(t * 0.9) * 0.45;
-    pipRing.rotation.y = t * 2;
-    sigma.position.copy(st.est3);
-    sigma.scale.setScalar(clamp(st.sigma, 0.25, 2.5));
-    lead.set(st.own3, st.pip3);
+    const has3d = st.stereoValid !== false;
+    pip.visible = has3d;
+    pipRing.visible = has3d;
+    sigma.visible = has3d;
+    lead.line.visible = has3d;
+    if (has3d) {
+      pip.position.copy(st.pip3);
+      pip.rotation.y = t * 1.45;
+      pipRing.position.copy(st.pip3);
+      pipRing.rotation.x = Math.sin(t * 0.9) * 0.45;
+      pipRing.rotation.y = t * 2;
+      sigma.position.copy(st.est3);
+      sigma.scale.setScalar(clamp(st.sigma, 0.25, 2.5));
+      lead.set(st.own3, st.pip3);
+      bearingRay.line.visible = false;
+    } else if (st.bearingRay) {
+      bearingRay.line.visible = true;
+      const r3 = to3(st.bearingRay).normalize();
+      bearingRay.set(st.own3, st.own3.clone().addScaledVector(r3, 135));
+    } else {
+      bearingRay.line.visible = false;
+    }
     shadows.forEach(({ drop, ring }, i) => {
       const p = i ? st.tgt3 : st.own3;
       ring.position.set(p.x, 0.047, p.z);

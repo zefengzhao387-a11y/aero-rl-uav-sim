@@ -454,7 +454,8 @@ function drawFpvHud(st, ep, cam) {
   setText('m_att', 'PIT ' + (st.pitch >= 0 ? '+' : '') + st.pitch.toFixed(1) + '°');
   const rm = det && det.range_mode ? det.range_mode + ' · ' : '';
   const immTag = liveOn && det.infer_ms ? det.infer_ms.toFixed(0) + 'ms · ' : rm + (st.immMode ? st.immMode + ' · ' : '');
-  setText('uncertainty', immTag + 'σ ' + st.sigma.toFixed(1) + ' m');
+  const sigTxt = st.stereoValid === false ? '无深度(仅视线)' : 'σ ' + st.sigma.toFixed(1) + ' m';
+  setText('uncertainty', immTag + sigTxt);
 }
 function buildBeliefs(ep) {
   const row = $('beliefBars');

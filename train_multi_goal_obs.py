@@ -55,8 +55,8 @@ class MultiGoalObstacleEnv:
     GRAVITY = 9.81
     R_CAPTURE = 2.50
     R_GOAL = 4.50
-    STEREO_FB = 640.0 * 0.22
-    STEREO_DISP_STD_PX = 0.65
+    STEREO_FB = 900.0 * 0.26
+    STEREO_DISP_STD_PX = 0.50
     STEREO_ANG_STD_RAD = 0.0035
     YAW_RATE_MAX = math.radians(165.0)
     FOV_H_HALF_RAD = math.radians(52.0)
@@ -162,7 +162,7 @@ class MultiGoalObstacleEnv:
         self.own_yaw[idx] = torch.atan2(rel0[:, 1], rel0[:, 0])
 
         r0 = torch.norm(rel0, dim=-1)
-        sigma0 = 0.35 + 0.012 * r0
+        sigma0 = (r0 * r0 / self.STEREO_FB) * self.STEREO_DISP_STD_PX
         los0 = rel0 / (r0.unsqueeze(-1) + 1e-8)
         self.est_pos[idx] = self.own_pos[idx] + los0 * torch.clamp(r0 + torch.randn_like(r0) * sigma0, min=2.0).unsqueeze(-1)
         self.est_vel[idx] = torch.tensor([0.0, -12.0, -0.4], device=d) + torch.randn((n, 3), device=d) * 2.0
@@ -378,7 +378,7 @@ class MultiGoalObstacleEnv:
         self.az_err = az_err
 
         pred_pos = self.est_pos + self.est_vel * dt
-        sigma_r = 0.35 + 0.012 * true_r
+        sigma_r = (true_r * true_r / self.STEREO_FB) * self.STEREO_DISP_STD_PX
         los_m = true_rel / (true_r.unsqueeze(-1) + 1e-8) + torch.randn_like(true_rel) * self.STEREO_ANG_STD_RAD
         los_m = los_m / (torch.norm(los_m, dim=-1, keepdim=True) + 1e-8)
         meas_pos = self.own_pos + los_m * torch.clamp(true_r + torch.randn_like(true_r) * sigma_r, min=1.0).unsqueeze(-1)

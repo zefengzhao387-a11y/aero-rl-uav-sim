@@ -24,8 +24,8 @@ class DomainRandomizedInterceptEnv:
     GRAVITY = 9.81
     R_CAPTURE = 2.40
     R_GOAL = 4.50
-    STEREO_FB = 640.0 * 0.22
-    STEREO_DISP_STD_PX = 0.65
+    STEREO_FB = 900.0 * 0.26
+    STEREO_DISP_STD_PX = 0.50
     STEREO_ANG_STD_RAD = 0.0035
     YAW_RATE_MAX = math.radians(160.0)
     FOV_H_HALF_RAD = math.radians(52.0)
@@ -215,8 +215,8 @@ class DomainRandomizedInterceptEnv:
 
     def _stereo_depth_std(self, dist: torch.Tensor, idx=None) -> torch.Tensor:
         ns = self.noise_scale if idx is None else self.noise_scale[idx]
-        # UWB + Camera LOS cooperative range fusion model for 100m-class open-field engagement
-        return ns * (0.35 + 0.012 * dist)
+        # Pure passive onboard stereo depth std: sigma_z = ns * (r^2 / (f * B)) * sigma_d
+        return ns * (dist * dist / self.STEREO_FB) * self.STEREO_DISP_STD_PX
 
     def _refresh_pip(self, idx=None):
         sl = slice(None) if idx is None else idx

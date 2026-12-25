@@ -452,8 +452,9 @@ function drawFpvHud(st, ep, cam) {
   setText('fpvStatus', detLabel);
   $('fpvStatus').classList.toggle('lost', lost || occluded || (det && !det.detected));
   setText('m_att', 'PIT ' + (st.pitch >= 0 ? '+' : '') + st.pitch.toFixed(1) + '°');
-  const immTag = liveOn && det.infer_ms ? det.infer_ms.toFixed(0) + 'ms · ' : st.immMode ? st.immMode + ' · ' : '';
-  setText('uncertainty', immTag + 'σ ' + st.sigma.toFixed(2) + ' m');
+  const rm = det && det.range_mode ? det.range_mode + ' · ' : '';
+  const immTag = liveOn && det.infer_ms ? det.infer_ms.toFixed(0) + 'ms · ' : rm + (st.immMode ? st.immMode + ' · ' : '');
+  setText('uncertainty', immTag + 'σ ' + st.sigma.toFixed(1) + ' m');
 }
 function buildBeliefs(ep) {
   const row = $('beliefBars');

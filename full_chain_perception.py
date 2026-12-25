@@ -301,6 +301,18 @@ class AdaptiveIMM3DTracker:
             self.times = self.times[-36:]
             self.positions = self.positions[-36:]
 
+        # Standard 2-point finite-difference velocity init on the 2nd stereo measurement
+        if len(self.times) == 2:
+            dt_init = max(self.times[-1] - self.times[-2], self.dt)
+            v_init = (self.positions[-1] - self.positions[-2]) / dt_init
+            v_norm = float(np.linalg.norm(v_init))
+            if v_norm > 22.0:
+                v_init = v_init * (22.0 / v_norm)
+            self.est_pos = z.copy()
+            self.est_vel = v_init
+            self.mode = "IMM"
+            return self.est_pos.copy(), self.est_vel.copy(), self.mode
+
         # Alpha-beta-gamma smoothing for low-latency velocity
         pred = self.est_pos + self.est_vel * self.dt + 0.5 * self.est_acc * (self.dt ** 2)
         innov = z - pred

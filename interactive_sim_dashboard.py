@@ -83,6 +83,55 @@ def _build_universal_22d_obs(env) -> torch.Tensor:
     return torch.cat([rel_est_loc, rel_vel_loc, pip_vec_loc, base_v_loc, own_v_loc, scalars], dim=-1)
 
 
+def _bearing_defensive_interposition_vel(
+    own_pos: np.ndarray,
+    ray_w: np.ndarray,
+    prev_ray_w: np.ndarray | None,
+    goals,
+    dt: float,
+    v_max: float,
+) -> np.ndarray:
+    """
+    100% Passive, Zero-Cheat Defensive Interposition Guidance (ZERO target depth required!):
+    Uses ONLY own GPS/VIO position, real DEIM unit bearing ray `ray_w`, and OUR OWN known
+    protected tower coordinates `goals`:
+    - Computes the closest point on the incoming DEIM ray to our defense centroid G_c,
+      then positions our drone onto the inner defensive line between our towers and the
+      incoming ray so we meet the intruder head-on when real stereo locks (<=48m).
+    """
+    p_own = np.asarray(own_pos, dtype=np.float64)
+    r = np.asarray(ray_w, dtype=np.float64)
+    r /= max(np.linalg.norm(r), 1e-8)
+    g_arr = np.asarray(goals, dtype=np.float64)
+    g_center = g_arr.mean(axis=0)
+
+    s_proj = float(np.dot(g_center - p_own, r))
+    s_inter = float(np.clip(s_proj, 15.0, 110.0))
+    p_ray = p_own + r * s_inter
+
+    p_guard = 0.45 * g_center + 0.55 * p_ray + r * 18.0
+    p_guard[2] = float(np.clip(g_center[2] + 4.5, 13.0, 20.0))
+
+    to_guard = p_guard - p_own
+    d_guard = float(np.linalg.norm(to_guard))
+
+    if d_guard > 16.0:
+        w_guard = float(np.clip((d_guard - 12.0) / 28.0, 0.25, 0.85))
+        dir_guard = to_guard / d_guard
+        v_dir = w_guard * dir_guard + (1.0 - w_guard) * r
+    else:
+        v_dir = r.copy()
+
+    if prev_ray_w is not None:
+        pr = np.asarray(prev_ray_w, dtype=np.float64)
+        pr /= max(np.linalg.norm(pr), 1e-8)
+        los_rate = (r - pr) / max(dt, 1e-3)
+        v_dir = v_dir + np.clip(1.6 * los_rate, -0.45, 0.45)
+
+    v_dir /= max(np.linalg.norm(v_dir), 1e-8)
+    return (v_dir * v_max).astype(np.float32)
+
+
 def _bearing_only_pursuit_vel(
     ray_w: np.ndarray, prev_ray_w: np.ndarray | None, dt: float, v_max: float
 ) -> np.ndarray:
@@ -311,7 +360,9 @@ def run_interactive_sim(params: dict) -> dict:
                     v_cmd = torch.tensor(v_b, dtype=torch.float32).unsqueeze(0)
                     use_cbf = False
                 else:
-                    v_b = _bearing_only_pursuit_vel(ray_use, prev_ray, env.DT * 2, float(env.v_max[0].item()))
+                    v_b = _bearing_defensive_interposition_vel(
+                        env.own_pos[0].cpu().numpy(), ray_use, prev_ray, GOALS_NP, env.DT * 2, float(env.v_max[0].item())
+                    )
                     v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
                         v_b,
                         env.own_pos[0].cpu().numpy(),
@@ -516,7 +567,9 @@ def run_interactive_sim(params: dict) -> dict:
                 v_b = _bearing_only_pursuit_vel(ray_use, prev_ray if method == "APN" else None, env.DT * 2, float(env.v_max[0].item()))
                 v_cmd = torch.tensor(v_b, dtype=torch.float32).unsqueeze(0)
             else:
-                v_b = _bearing_only_pursuit_vel(ray_use, prev_ray, env.DT * 2, float(env.v_max[0].item()))
+                v_b = _bearing_defensive_interposition_vel(
+                    env.own_pos[0].cpu().numpy(), ray_use, prev_ray, [[0.0, 0.0, 12.0]], env.DT * 2, float(env.v_max[0].item())
+                )
                 v_safe_np, yaw_rate_ibvs = apply_ibvs_fov_cbf(
                     v_b,
                     env.own_pos[0].cpu().numpy(),

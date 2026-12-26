@@ -829,7 +829,21 @@ function buildLaunchPad(group, pad, lights, rotating, padYaw) {
   // Elevated launch deck
   b.pole(x, deckY - 0.14, z, 2.55, 0.28, c.iron);
   b.pole(x, deckY, z, 2.35, 0.08, c.steel);
-  // Place 360-deg sentry EO/Radar mast on the REAR edge (behind the drone -> never enters FPV!)
+  // Place 4.0m Wide-Baseline Passive Stereo Camera Pods on BOTH sides of the elevated sentry tower!
+  const rightX = -fwdZ,
+    rightZ = fwdX;
+  for (const side of [-1, 1]) {
+    const bx = x + rightX * side * 2.0 - fwdX * 0.4,
+      bz = z + rightZ * side * 2.0 - fwdZ * 0.4;
+    // Outrigger carbon/steel stereo crossbar arm
+    b.beam([x - fwdX * 0.4, deckY - 0.05, z - fwdZ * 0.4], [bx, deckY + 0.55, bz], 0.075, c.steel);
+    b.pole(bx, deckY + 0.72, bz, 0.06, 0.36, c.zinc);
+    // Stereo optical camera housing + telephoto lens facing forward
+    b.box(bx, deckY + 0.96, bz, 0.28, 0.22, 0.34, c.iron);
+    b.pole(bx + fwdX * 0.22, deckY + 0.96, bz + fwdZ * 0.22, 0.095, 0.16, 0x155372, [Math.PI / 2, 0, -yaw + Math.PI / 2], metalCoat);
+    lights.push(glow(group, bx, deckY + 1.15, bz, 0x52f7e2, 0.55, 0.75));
+  }
+  // Rear-mounted 360-deg sentry mast (behind the drone -> never enters FPV!)
   const mx = x - fwdX * 2.05,
     mz = z - fwdZ * 2.05;
   b.pole(mx, deckY + 0.85, mz, 0.09, 1.7, c.zinc);
@@ -900,5 +914,5 @@ async function createStation(scene, sky) {
     for (const [i, s] of beacons.entries())
       s.material.opacity = 0.11 + 0.87 * smooth(0.65, 0.96, Math.sin(t * 5 + i * 0.41));
   }
-  return { layout, update };
+  return { layout, update, bayRoot };
 }

@@ -2,6 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 const icons = {
+  hill: '<path d="M2 19 10 5l5 9 3-5 5 10H2zM8 9l2 2 2-2"/><circle cx="18.5" cy="4.5" r="1.6"/>',
+  grass: '<path d="M3 20h18M11 20Q9 12 4 9q1 8 7 11M13 20Q11 8 17 4q2 9-4 16M15 20q2-6 7-8-1 6-7 8M10 13 8 4"/>',
   split: '<rect x="2.5" y="4" width="19" height="16" rx="1.7"/><path d="M12 2v20M5.5 12h3m7 0h3"/>',
   graph: '<path d="M3 3v18h18M6 15l5-6 4 3 6-8M17 4h4v4"/>',
   record: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/>',
@@ -587,7 +589,7 @@ function drawIndicators(ctx, cam, ep, st, view, mode) {
     ctx.fillStyle = '#f9f8f1';
     ctx.fillText((mini ? '' : 'TGT  ') + st.sep.toFixed(1) + ' m', dx + boxW / 2 + 1, dy + 15);
   }
-  if (mode === 'top' || mode === 'orbit') {
+  if (mode === 'top' || mode === 'orbit' || mode === 'field') {
     const own = project(st.own3);
     if (own.front) {
       const r = clamp(950 / cam.position.distanceTo(st.own3), 13, 48);

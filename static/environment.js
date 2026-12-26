@@ -473,8 +473,10 @@ function buildWeather(renderer, scene, quality) {
   };
   scene.fog = new THREE.FogExp2(0xb8cfdd, 0.006);
   buildSky(scene, u);
-  buildSea(scene, u);
-  buildIslands(scene, u);
+  const coast = new THREE.Group();
+  scene.add(coast);
+  buildSea(coast, u);
+  buildIslands(coast, u);
   scene.add(sun, sun.target, fill, hemi);
   sun.castShadow = true;
   sun.target.position.set(0, 4, 0);
@@ -543,12 +545,23 @@ function buildWeather(renderer, scene, quality) {
   }
   return {
     set,
+    coast,
     uniforms: u,
     get theme() {
       return active;
     },
-    update(t) {
+    update(t, meadow) {
       u.uTime.value = t;
+      const t0 = TIMES[active];
+      u.uGain.value.fromArray(t0.skyGain);
+      if (meadow && active === 'day') {
+        u.uGain.value.set(1.12, 1.2, 1.32);
+        u.uFog.value.setRGB(0.72, 0.84, 0.94);
+        scene.fog.density = 0.0028;
+      } else {
+        u.uFog.value.setHex(t0.fog);
+        scene.fog.density = t0.density * 0.35;
+      }
     },
   };
 }

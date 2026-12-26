@@ -23,9 +23,10 @@ const control = {
   split: false,
   cam: 'action',
   previous: 'action',
-  theme: 'sunset',
+  theme: 'day',
+  scene: 'meadow',
   quality: 'high',
-  guides: true,
+  guides: false,
   trails: true,
   fpv: true,
   live3dDet: false,
@@ -43,7 +44,7 @@ const control = {
 };
 const canvas = $('glMain'),
   miniCanvas = $('glFpv');
-let renderer, world, weather, station, optics, orbit, fpvCam;
+let renderer, world, weather, station, optics, orbit, fpvCam, meadow, meadowRoot;
 let first,
   second,
   bounds,
@@ -101,6 +102,12 @@ function timelineUpdate() {
 function syncUI() {
   const cfg = scenarios[control.scenario];
   setText('missionNo', 'MISSION ' + cfg.code);
+  setText('placeName', control.scene === 'meadow' ? '风栖谷' : '海湾试验场');
+  document.body.classList.toggle('meadow-mode', control.scene === 'meadow');
+  $('cam_field').hidden = control.scene !== 'meadow';
+  for (const b of document.querySelectorAll('[data-scene]')) {
+    b.setAttribute('aria-pressed', String(control.scene === b.dataset.scene));
+  }
   setText('missionName', cfg.name);
   setText('missionDesc', cfg.desc);
   document.body.classList.toggle('pk-mode', control.split);
@@ -160,7 +167,7 @@ function unpackEpisode(ep) {
 }
 async function jsonRequest(url) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error('服务返回 ' + res.status);
@@ -493,6 +500,7 @@ function drawMini(st, ep) {
   renderer.setViewport(0, 0, fw / dpr, fh / dpr);
   renderer.setScissor(0, 0, fw / dpr, fh / dpr);
   renderer.setScissorTest(true);
+  if (meadowRoot.visible) meadow.update(ep, fpvCam, control.quality);
   renderer.render(world, fpvCam);
   // Copy this small viewport before the main shot replaces it, avoiding a second WebGL context.
   const ctx = miniCanvas.getContext('2d', { alpha: false });
@@ -636,7 +644,7 @@ function drawFrame(now) {
     }
   }
   orbit.update(dt);
-  weather.update(ambient);
+  weather.update(ambient, control.scene === 'meadow');
   station.update(ambient, control.theme);
   const rects = rectangles(),
     views = control.split ? [first, second] : [first];
@@ -672,6 +680,7 @@ function drawFrame(now) {
     first.rig.group.visible = index === 0;
     if (second) second.rig.group.visible = index === 1;
     rig.burst.update(state, ep, v.endAge, cam);
+    if (meadowRoot.visible) meadow.update(ep, cam, control.quality);
     renderer.shadowMap.needsUpdate = true;
     optics.render(cam, rect.x, height - rect.y - rect.h, rect.w, rect.h, pose.focus, pose.amount);
     if (overlay) drawIndicators(overlay.ctx, cam, ep, state, rect, control.cam);
@@ -710,7 +719,14 @@ async function initialize() {
   qualityDefault = !renderer.capabilities.isWebGL2 || soft ? 'low' : mobile ? 'medium' : 'high';
   world = new THREE.Scene();
   weather = buildWeather(renderer, world, qualityDefault);
-  [station] = await Promise.all([createStation(world, weather.uniforms), weather.set('sunset')]);
+  meadowRoot = new THREE.Group();
+  world.add(meadowRoot);
+  [station, meadow] = await Promise.all([
+    createStation(world, weather.uniforms),
+    createMeadow(meadowRoot, weather.uniforms, qualityDefault),
+    weather.set(control.theme),
+  ]);
+  station.bayRoot.visible = weather.coast.visible = false;
   screenQuality(qualityDefault);
   fpvCam = new THREE.PerspectiveCamera(48, 1.78, 0.11, 2800);
   orbit = orbitController(canvas, (x, y) => {
@@ -827,6 +843,23 @@ async function setTheme(name) {
     toast('环境材质载入失败，已保留当前光照');
   }
 }
+function switchScene(name) {
+  const field = name === 'meadow';
+  if (control.scene !== name) {
+    window._live3dDetResult = null;
+    control.scene = name;
+    meadowRoot.visible = field;
+    weather.coast.visible = station.bayRoot.visible = !field;
+    if (!field && (control.cam === 'field' || control.previous === 'field')) {
+      control.previous = 'action';
+      if (control.cam === 'field') setCam('action');
+    }
+    refreshFpv = true;
+    sounds.cue('tap');
+    syncUI();
+  }
+  closeDialog($('landscapes'));
+}
 function resetParams() {
   selectOption('scenario', defaults.scenario);
   $('wind').value = defaults.wind;
@@ -839,7 +872,7 @@ function resetParams() {
   if (control.quality !== qualityDefault) screenQuality(qualityDefault);
   updateFormLabels();
   syncUI();
-  setTheme('sunset');
+  setTheme(control.scene === 'meadow' ? 'day' : 'sunset');
 }
 async function showChart() {
   const dialog = $('robModal');
@@ -974,6 +1007,7 @@ function bindControls() {
     pkRight: () => runSim({ opponent: control.opponent === 'PIP' ? 'APN' : 'PIP' }),
     fpvCard: togglePip,
     btnRob: showChart,
+    btnScene: () => showDialog($('landscapes')),
     btnDrawer: openSettings,
     applyParams: applyForm,
     resetParams,
@@ -996,6 +1030,10 @@ function bindControls() {
         setCam(b.dataset.cam);
       })
   );
+  document.querySelectorAll('[data-scene]').forEach((b) => {
+    b.style.setProperty('--cover', 'url("' + assetPath(b.dataset.scene + '-cover.webp') + '")');
+    b.onclick = () => switchScene(b.dataset.scene);
+  });
   document.querySelectorAll('[data-theme]').forEach((b) => {
     b.style.setProperty('--preview', 'url("' + assetPath(b.dataset.theme + '.webp') + '")');
     b.onclick = () => setTheme(b.dataset.theme);
@@ -1059,6 +1097,8 @@ function bindControls() {
     ['播放 / 暂停', 'SPACE'],
     ['重新播放', 'R'],
     ['参数设置', 'O'],
+    ['切换场景', 'B'],
+    ['草甸近景', '5'],
     ['下一组种子', 'N'],
     ['追焦 / 电影 / 环绕 / 俯视', '1–4'],
     ['调整倍率', 'S'],
@@ -1079,6 +1119,10 @@ function bindControls() {
     $('shortcuts').append(row);
   }
   const keys = {
+    KeyB: actions.btnScene,
+    Digit5: () => {
+      if (control.scene === 'meadow') setCam('field');
+    },
     KeyO: openSettings,
     KeyP: actions.btnPK,
     KeyR: restart,

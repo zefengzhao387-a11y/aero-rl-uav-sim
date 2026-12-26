@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#10161b">
-  <meta name="description" content="在海湾试验场回放三维无人机拦截过程，切换镜头、比较策略或查看机载画面和目标意图。">
+  <meta name="description" content="在风栖谷和海湾试验场回放三维无人机拦截过程，切换镜头、比较策略或查看机载画面和目标意图。">
   <title>AERO-RL · 无人机拦截仿真</title>
   <!-- Local entry -->
   <base href="../">
@@ -16,16 +16,17 @@
   </script>
   <!-- End local entry -->
   <link rel="icon" type="image/svg+xml" href="./static/emblem.svg">
-  <link rel="stylesheet" href="./static/flight.css?v=sentry5">
-  <script defer src="./static/three.min.js?v=sentry5"></script>
-  <script defer src="./static/core.js?v=sentry5"></script>
-  <script defer src="./static/environment.js?v=sentry5"></script>
-  <script defer src="./static/station.js?v=sentry5"></script>
-  <script defer src="./static/airframe.js?v=sentry5"></script>
-  <script defer src="./static/optics.js?v=sentry5"></script>
-  <script defer src="./static/flight.js?v=sentry5"></script>
-  <script defer src="./static/instruments.js?v=sentry5"></script>
-  <script defer src="./static/console.js?v=sentry5"></script>
+  <link rel="stylesheet" href="./static/flight.css?v=valley1">
+  <script defer src="./static/three.min.js?v=valley1"></script>
+  <script defer src="./static/core.js?v=valley1"></script>
+  <script defer src="./static/environment.js?v=valley1"></script>
+  <script defer src="./static/station.js?v=valley1"></script>
+  <script defer src="./static/meadow.js?v=valley1"></script>
+  <script defer src="./static/airframe.js?v=valley1"></script>
+  <script defer src="./static/optics.js?v=valley1"></script>
+  <script defer src="./static/flight.js?v=valley1"></script>
+  <script defer src="./static/instruments.js?v=valley1"></script>
+  <script defer src="./static/console.js?v=valley1"></script>
 </head>
 <body>
   <main id="simulator" aria-label="无人机三维拦截">
@@ -44,6 +45,7 @@
           <div id="headingValue">000°</div>
         </div>
         <nav class="tools" aria-label="查看和导出">
+          <button id="btnScene" title="切换场景 (B)" aria-label="切换场景" aria-haspopup="dialog"><i data-icon="hill"></i><span>场景</span></button>
           <button id="btnPK" title="同场分屏对比 (P)" aria-label="分屏对比" aria-pressed="false"><i data-icon="split"></i><span>分屏对比</span></button>
           <button id="btnRob" title="查看风速与噪声压测" aria-label="压测数据"><i data-icon="graph"></i><span>压测数据</span></button>
           <b class="divider"></b>
@@ -58,7 +60,7 @@
       <section class="brief" aria-label="当前任务">
         <div class="brief-line"><span class="mission-no" id="missionNo">MISSION 03</span><span id="m_outcome" class="status">准备中</span></div>
         <h2 id="missionName">多目标佯攻</h2>
-        <div id="subLine"><i data-icon="pin"></i><span>海湾试验场</span><b>/</b><span id="missionDesc">三塔防御 · 绕障拦截</span></div>
+        <div id="subLine"><i data-icon="pin"></i><span id="placeName">风栖谷</span><b>/</b><span id="missionDesc">三塔防御 · 绕障拦截</span></div>
         <div class="stats">
           <div><span>目标间距</span><strong id="m_sep">--</strong><small>m</small></div>
           <div><span>视场保持</span><strong id="m_fov">--</strong><small>%</small></div>
@@ -122,6 +124,7 @@
               <button id="cam_chase" data-cam="chase" aria-pressed="false" title="追焦跟随 (1)"><i data-icon="chase"></i>追焦</button>
               <button id="cam_action" data-cam="action" aria-pressed="true" title="电影运镜 (2)"><i data-icon="movie"></i>电影</button>
               <button id="cam_orbit" data-cam="orbit" aria-pressed="false" title="自由环绕 (3)"><i data-icon="orbit"></i>环绕</button>
+              <button id="cam_field" data-cam="field" aria-pressed="false" title="草甸近景 (5)"><i data-icon="grass"></i>草甸</button>
               <button id="cam_top" data-cam="top" aria-pressed="false" title="垂直俯视 (4)"><i data-icon="top"></i>俯视</button>
             </div>
           </div>
@@ -132,6 +135,16 @@
     <button id="exitCinema" hidden title="返回仿真 (H / Esc)"><i data-icon="back"></i>返回界面 <kbd>H</kbd></button>
   </main>
 
+  <dialog id="landscapes" aria-labelledby="sceneTitle">
+    <div class="window-head">
+      <h2 id="sceneTitle">切换场景</h2>
+      <button class="close" aria-label="关闭场景选择"><i data-icon="close"></i></button>
+    </div>
+    <div class="scene-options">
+      <button data-scene="meadow" aria-pressed="true"><span>风栖谷</span><small>山林 · 草甸</small></button>
+      <button data-scene="bay" aria-pressed="false"><span>海湾试验场</span><small>港口 · 海面</small></button>
+    </div>
+  </dialog>
   <dialog id="drawer" aria-labelledby="settingsTitle">
     <div class="window-head">
       <div><span>SIMULATION</span><h2 id="settingsTitle">参数设置</h2></div>
@@ -242,6 +255,7 @@
       <p>选择拦截策略，开始仿真。拖动时间轴查看任意时刻，点击雷达切换俯视，点击机载画面放大。</p>
       <div class="legend"><span>防御塔</span><span>拦截机</span><span>目标机</span></div>
       <div id="shortcuts"></div>
+      <p>按 B 切换场景，按 5 从草甸看向山谷。切换场景会保留当前航迹和时间。</p>
       <p>拖动画面环绕，滚轮或双指缩放。按住右键或 Shift 拖动平移，双击场景复位。分屏时点击 B 侧策略即可更换对照组。</p>
       <p>在参数设置中可显示视场、预测拦截点与测距误差球。机载画面的 σ 为估计误差，目标意图条显示各塔的概率。</p>
       <p id="dataSource"></p>
@@ -252,7 +266,7 @@
     <img src="./static/emblem.svg" alt="" width="58" height="48">
     <strong>AERO<span>-RL</span></strong>
     <div class="loading-track"></div>
-    <p id="loadMessage">正在载入海湾试验场</p>
+    <p id="loadMessage">正在载入风栖谷</p>
     <button id="retry" hidden>重新加载</button>
   </div>
   <noscript>需要启用 JavaScript 和 WebGL 才能运行三维仿真。</noscript>

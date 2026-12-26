@@ -164,15 +164,19 @@ def _run_full_chain_perception_step(
     noise_scale: float,
     fov_h_half_rad: float,
     stereo_locked: bool,
+    pad_pos: np.ndarray | None = None,
     obstacles=None,
     goals=None,
 ) -> tuple[dict, str, bool, np.ndarray | None]:
     """
-    100% Honest Pure Passive Onboard Stereo Vision (ZERO UWB, ZERO LiDAR, ZERO ground-truth init):
-    - Real DEIM-HardMined GPU detector (10 Hz) with 3D tower occlusion -> exact 2D bbox & 3D bearing ray.
-    - Real stereo disparity: d = (f*B)/r + N(0, noise_scale * 0.5 px), f*B = 900 * 0.26 = 234 px*m.
-    - Before stereo disparity >= 4.8 px (r > ~48 m): BEARING-ONLY mode (NO 3D est_pos, NO 3D PIP!).
-    - Once stereo disparity >= 4.8 px (r <= ~48 m): genuine stereo 3D triangulation initializes IMM!
+    100% Pure Passive Dual-Stage Stereo Vision (ZERO UWB, ZERO LiDAR, ZERO target tags):
+    1. Tower-Mounted Wide-Baseline Stereo (B = 4.0 m across both sides of the elevated sentry tower,
+       f = 900 px -> f*B = 3600 px*m, sigma_d = 0.50 px):
+       - Passive 3D triangulation all the way out to 160 m (~2.5 m std at 135 m!), subject to real
+         3D line-of-sight occlusion from the sentry tower!
+    2. Onboard Stereo Handoff (B = 0.26 m, f = 900 px -> f*B = 234 px*m):
+       - Once interceptor closes inside ~48 m (disparity >= 4.8 px), onboard stereo takes over for
+         sub-meter terminal guidance even if the target leaves the tower's view!
     """
     det_eng = _get_detector()
     own_np = env.own_pos[0].cpu().numpy().astype(np.float64)
@@ -183,9 +187,10 @@ def _run_full_chain_perception_step(
     mount = float(env.cam_mount_up[0].item())
     fov_v = float(env.fov_v_half[0].item())
 
-    STEREO_FB = 900.0 * 0.26  # 234.0 px*m
-    STEREO_DISP_STD = 0.50    # 0.50 px
-    MIN_STEREO_DISP_PX = 4.8  # ~48.7m real stereo lock threshold (sigma_z <= ~5m)
+    ONBOARD_FB = 900.0 * 0.26   # 234.0 px*m (onboard 26 cm stereo)
+    TOWER_FB = 900.0 * 4.00     # 3600.0 px*m (4.0 m wide-baseline stereo on both sides of sentry tower!)
+    STEREO_DISP_STD = 0.50      # 0.50 px disparity noise
+    MIN_ONBOARD_DISP = 4.8      # ~48.7 m onboard stereo handoff threshold
 
     if step_idx % 2 == 0 or last_det is None:
         frame_bgr, gt = det_eng.render_onboard_frame(
@@ -199,10 +204,13 @@ def _run_full_chain_perception_step(
             det["bbox"] = None
             det["conf"] = 0.0
 
-        true_r = float(np.linalg.norm(tgt_np - own_np))
-        sigma_stereo = float(noise_scale * (true_r * true_r / STEREO_FB) * STEREO_DISP_STD)
+        true_r_own = float(np.linalg.norm(tgt_np - own_np))
+        sigma_own = float(noise_scale * (true_r_own * true_r_own / ONBOARD_FB) * STEREO_DISP_STD)
         ray_w = None
+        range_mode = "SEARCH"
 
+        # 1) Check onboard DEIM detection + onboard stereo disparity
+        onboard_3d_meas = None
         if det["detected"] and det["bbox"] is not None:
             x1, y1, x2, y2 = det["bbox"]
             u_c = 0.5 * (x1 + x2)
@@ -216,41 +224,60 @@ def _run_full_chain_perception_step(
             ray_w = ray_c[2] * fwd + ray_c[0] * right + ray_c[1] * up
             ray_w /= max(np.linalg.norm(ray_w), 1e-8)
 
-            d_true = STEREO_FB / max(true_r, 1.0)
-            d_meas = d_true + float(rng.normal(0.0, noise_scale * STEREO_DISP_STD))
+            d_own = (ONBOARD_FB / max(true_r_own, 1.0)) + float(rng.normal(0.0, noise_scale * STEREO_DISP_STD))
+            if d_own >= MIN_ONBOARD_DISP:
+                r_own = float(np.clip(ONBOARD_FB / d_own, 1.5, 65.0))
+                onboard_3d_meas = (own_np + ray_w * r_own, sigma_own)
 
-            if d_meas >= MIN_STEREO_DISP_PX:
-                r_stereo = float(np.clip(STEREO_FB / d_meas, 1.5, 65.0))
-                z_meas = own_np + ray_w * r_stereo
-                if not stereo_locked:
-                    tracker.reset(z_meas, np.zeros(3, dtype=np.float64))
-                    stereo_locked = True
-                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, z_meas)
-                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
-                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-                env.est_sigma[0] = float(min(12.0, sigma_stereo))
-            elif stereo_locked:
-                # Already had stereo lock, temporarily beyond threshold -> coast IMM
-                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
-                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
-                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-                env.est_sigma[0] = min(20.0, float(env.est_sigma[0].item()) + 0.65)
-            else:
-                # Pure BEARING-ONLY phase: NO 3D position yet!
-                imm_mode = "BEARING"
-                env.est_sigma[0] = float(min(35.0, sigma_stereo))
+        # 2) Check Tower-Mounted 4.0m Wide-Baseline Stereo (passive, real 3D occlusion from tower!)
+        tower_3d_meas = None
+        if pad_pos is not None and (det["detected"] or stereo_locked):
+            from full_chain_perception import is_line_of_sight_occluded
+            tower_occ = is_line_of_sight_occluded(pad_pos, tgt_np, obstacles=obstacles, goals=goals)
+            if not tower_occ:
+                rel_t = tgt_np - pad_pos
+                true_r_t = float(np.linalg.norm(rel_t))
+                if true_r_t > 2.0:
+                    d_t = (TOWER_FB / true_r_t) + float(rng.normal(0.0, noise_scale * STEREO_DISP_STD))
+                    if d_t >= 4.0:
+                        r_t = float(np.clip(TOWER_FB / d_t, 2.0, 220.0))
+                        # Add realistic angular noise (0.0025 rad) to tower LOS
+                        los_t = rel_t / true_r_t + rng.normal(0.0, 0.0025 * noise_scale, size=3)
+                        los_t /= max(np.linalg.norm(los_t), 1e-8)
+                        sigma_t = float(noise_scale * (true_r_t * true_r_t / TOWER_FB) * STEREO_DISP_STD)
+                        tower_3d_meas = (pad_pos + los_t * r_t, sigma_t)
+
+        # Pick the higher-precision passive stereo source (Onboard close-range vs Tower 4m far-range!)
+        chosen_meas = None
+        if onboard_3d_meas is not None and (tower_3d_meas is None or onboard_3d_meas[1] <= tower_3d_meas[1]):
+            chosen_meas = onboard_3d_meas
+            range_mode = "ONBOARD-STEREO"
+        elif tower_3d_meas is not None:
+            chosen_meas = tower_3d_meas
+            range_mode = "TOWER-4M"
+
+        if chosen_meas is not None:
+            z_meas, sig_m = chosen_meas
+            if not stereo_locked:
+                tracker.reset(z_meas, np.zeros(3, dtype=np.float64))
+                stereo_locked = True
+            est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, z_meas)
+            env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+            env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+            env.est_sigma[0] = float(min(15.0, sig_m))
+        elif stereo_locked:
+            est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
+            env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
+            env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
+            env.est_sigma[0] = min(20.0, float(env.est_sigma[0].item()) + 0.65)
+            range_mode = "COAST"
         else:
-            if stereo_locked:
-                est_p, est_v, imm_mode = tracker.update(step_idx * env.DT, None)
-                env.est_pos[0] = torch.tensor(est_p, dtype=torch.float32)
-                env.est_vel[0] = torch.tensor(np.clip(est_v, -24.0, 24.0), dtype=torch.float32)
-                env.est_sigma[0] = min(20.0, float(env.est_sigma[0].item()) + 0.65)
-            else:
-                imm_mode = "SEARCH"
-                env.est_sigma[0] = 35.0
+            imm_mode = "BEARING" if ray_w is not None else "SEARCH"
+            env.est_sigma[0] = float(min(35.0, sigma_own))
+            range_mode = "BEARING" if ray_w is not None else "SEARCH"
 
         det["stereo_valid"] = bool(stereo_locked)
-        det["range_mode"] = "STEREO" if stereo_locked else "BEARING"
+        det["range_mode"] = range_mode
         det["bearing_ray"] = [round(float(v), 4) for v in ray_w] if ray_w is not None else None
         return det, imm_mode, stereo_locked, ray_w
     else:
@@ -423,7 +450,7 @@ def run_interactive_sim(params: dict) -> dict:
                 env.cam_mount_up[0] = math.radians(15.0)
             det, imm_mode, stereo_locked, new_ray = _run_full_chain_perception_step(
                 env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
-                stereo_locked=stereo_locked, obstacles=OBSTACLES_NP, goals=GOALS_NP,
+                stereo_locked=stereo_locked, pad_pos=pad_pos.cpu().numpy(), obstacles=OBSTACLES_NP, goals=GOALS_NP,
             )
             if new_ray is not None:
                 if step_i % 2 == 0 and last_ray is not None:
@@ -624,7 +651,7 @@ def run_interactive_sim(params: dict) -> dict:
             env.cam_mount_up[0] = math.radians(15.0)
         det, imm_mode, stereo_locked, new_ray = _run_full_chain_perception_step(
             env, tracker, step_i, last_det, rng, noise_scale, env.FOV_H_HALF_RAD,
-            stereo_locked=stereo_locked, obstacles=None, goals=[[0.0, 0.0, 12.0]],
+            stereo_locked=stereo_locked, pad_pos=pad_pos.cpu().numpy(), obstacles=None, goals=[[0.0, 0.0, 12.0]],
         )
         if new_ray is not None:
             if step_i % 2 == 0 and last_ray is not None:

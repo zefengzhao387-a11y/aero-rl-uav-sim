@@ -26,7 +26,8 @@ function sampleFlight(ep, time) {
   const inFov = f0.in_fov;
   const belief = f0.belief.map((v, i) => lerp(v, f1.belief[i], a));
   const targetVelocity = pos('tgt_vel');
-  const mountDeg = f0.cam_tilt !== undefined ? lerp(f0.cam_tilt, f1.cam_tilt ?? f0.cam_tilt, a) : (ep.cam_mount_up_deg ?? 15);
+  const mountDeg =
+    f0.cam_tilt !== undefined ? lerp(f0.cam_tilt, f1.cam_tilt ?? f0.cam_tilt, a) : (ep.cam_mount_up_deg ?? 15);
   const camMat = physBasisMatrix(yaw, pitch * RAD, roll * RAD, mountDeg * RAD);
   return {
     own3,
@@ -326,12 +327,12 @@ function createSimRig(scene) {
 
 // Both split cameras follow the same shot list and the same playback clock.
 function orbitController(canvas, onActivate) {
-  const home = { theta: 0.56, phi: 1.015, radius: 49 };
+  const home = { theta: 0.64, phi: 1.08, radius: 132 };
   let { theta, phi, radius } = home;
   let targetTheta = theta,
     targetPhi = phi,
     targetRadius = radius;
-  const center = V3(0, 5, 0),
+  const center = V3(0, 13, -13),
     pointers = new Map();
   let offset = 0,
     manualFov = null;
@@ -354,7 +355,7 @@ function orbitController(canvas, onActivate) {
   };
   function reset() {
     manualFov = null;
-    center.set(0, 5, 0);
+    center.set(0, 13, -13);
     targetRadius = radius = home.radius;
     targetTheta = theta = home.theta;
     targetPhi = phi = home.phi;
@@ -545,7 +546,12 @@ function poseCamera(cam, st, ep, mode, orbit, bounds, activeTime, idle, split) {
   const p = st.progress;
   cam.up.set(0, 1, 0);
   let strength = 0;
-  if (mode === 'top') {
+  if (mode === 'field') {
+    cam.fov = 53 + 11 * compact;
+    cam.position.set(-12, 1.09, 19);
+    cam.lookAt(-18, 4.85, -18);
+    strength = 0.28;
+  } else if (mode === 'top') {
     const dist = (0.5 * Math.max(bounds.w / (aspect * 0.83), bounds.h / 0.69)) / Math.tan(23 * RAD);
     cam.fov = 46;
     cam.up.set(0, 0, -1);
@@ -563,7 +569,9 @@ function poseCamera(cam, st, ep, mode, orbit, bounds, activeTime, idle, split) {
     const az = shot.az + sway,
       dist = shot.dist;
     const high = shot.high + (chase ? 0 : idle * Math.sin(activeTime * 0.54) * 0.035);
-    cam.position.copy(st.own3).add(V3(-Math.sin(az) * dist, high, Math.cos(az) * dist));
+    const onPad = !chase && ep.launch_pad && (st.phase === 'SENTRY' || st.phase === 'ASSESSING');
+    const lift = onPad ? -0.055 : 0;
+    cam.position.copy(st.own3).add(V3(-Math.sin(az) * dist, high + lift, Math.cos(az) * dist));
     const a = st.own3.clone().sub(cam.position).normalize();
     const b = st.tgt3.clone().sub(cam.position).normalize();
     const pull = smooth(0.01, 0.56, p);
@@ -572,17 +580,18 @@ function poseCamera(cam, st, ep, mode, orbit, bounds, activeTime, idle, split) {
       : lerp(0.26 - 0.17 * portrait, 0.34 + 0.062 * compact - 0.064 * portrait, smooth(0.06, 0.54, p));
     const dir = a.clone().lerp(b, bias).normalize();
     dir.y += chase ? 0.009 - portrait * 0.112 : lerp(-0.006, -0.038, pull) - 0.12 * portrait;
+    if (onPad) dir.y += 0.056;
     cam.lookAt(cam.position.clone().add(dir));
     cam.rotateZ(chase ? -st.roll * RAD * 0.058 : -Math.sin(smooth(0.09, 0.84, p) * Math.PI) * 0.036);
     // Fit the two subjects, preserving a clear strip for the timeline on narrow screens.
     const inv = cam.quaternion.clone().invert();
     const own = a.applyQuaternion(inv),
       target = b.applyQuaternion(inv);
-    const vfov = chase ? 53 + compact * 7 : 45 + 9 * compact + pull * 6;
+    const vfov = chase ? 53 + compact * 7 : 45 + 9 * compact + pull * 6 + (onPad ? 7 : 0);
     const fit = (v, margin) => Math.max(Math.abs(v.x) / aspect, Math.abs(v.y)) / Math.max(0.26, -v.z) / margin;
     const need = Math.max(fit(own, 0.57), fit(target, 0.84));
     cam.fov = clamp(Math.max(vfov, (Math.atan(need) * 2) / RAD), vfov, 76);
-    strength = chase ? 0.39 : split ? 0.42 : lerp(1.05, 0.38, pull);
+    strength = chase ? 0.39 : split ? 0.42 : lerp(0.61, 0.32, pull);
   }
   cam.updateProjectionMatrix();
   cam.updateMatrixWorld(true);
